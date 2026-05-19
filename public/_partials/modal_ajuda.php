@@ -36,6 +36,7 @@
                     <h3>Globais</h3>
                     <dl>
                         <dt><kbd>Ctrl</kbd>+<kbd>H</kbd></dt>  <dd>Abrir esta ajuda</dd>
+                        <dt><kbd>Ctrl</kbd>+<kbd>M</kbd></dt>  <dd>Bipa somente comanda</dd>
                         <dt><kbd>Ctrl</kbd>+<kbd>R</kbd></dt>  <dd>Reiniciar caixa (troca de operador, mantém o caixa aberto)</dd>
                         <dt><kbd>Ctrl</kbd>+<kbd>O</kbd></dt>          <dd>Sincronizar operadores com o ERP <small>(senha admin)</small></dd>
                         <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd></dt> <dd>Alterar a senha do administrador</dd>
@@ -54,14 +55,6 @@
                         <dt><kbd>Qualquer tecla</kbd></dt>     <dd>Abre o login do operador</dd>
                         <dt><kbd>Toque na tela</kbd></dt>      <dd>Idem — também abre o login</dd>
                         <dt><kbd>F4</kbd></dt>                 <dd>Atalho direto pro modo comanda</dd>
-                    </dl>
-
-                    <h3>Pagamento (modal F9)</h3>
-                    <dl>
-                        <dt><kbd>D</kbd></dt> <dd>Dinheiro</dd>
-                        <dt><kbd>C</kbd></dt> <dd>Cartão de crédito</dd>
-                        <dt><kbd>B</kbd></dt> <dd>Cartão de débito</dd>
-                        <dt><kbd>P</kbd></dt> <dd>PIX</dd>
                     </dl>
                 </section>
             </div>

@@ -4,7 +4,7 @@
 //   - app   : caixa aberto → frente de caixa (vendas)
 
 import { api }            from './api.js';
-import { fmt, toast, loading, modal } from './ui.js';
+import { fmt, toast, loading, modal, confirmar } from './ui.js';
 import * as carrinho      from './carrinho.js';
 import { instalarSistema } from './sistema.js';
 
@@ -29,7 +29,8 @@ setInterval(tickRelogio, 1000);
 tickRelogio();
 
 // ============================================================
-// AJUDA — atalho Ctrl+H + botão no rodapé/splash
+// AJUDA — Ctrl+H + botão no rodapé/splash. Abre o painel de ajuda
+// em qualquer tela. NÃO é usado pra outra função.
 // ============================================================
 function abrirAjuda() {
     if (typeof modal !== 'undefined') modal.abrir('modal-ajuda');
@@ -40,12 +41,34 @@ document.getElementById('btn-ajuda')?.addEventListener('click', (e) => {
     abrirAjuda();
 });
 document.addEventListener('keydown', (e) => {
-    // Ctrl+H em qualquer tela → abre ajuda. Não interfere se um input está em foco
-    // (browser nativo de Ctrl+H costuma ser suprimido em modo kiosk).
-    if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'h') {
-        e.preventDefault();
-        abrirAjuda();
-    }
+    if (!e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (e.key.toLowerCase() !== 'h') return;
+    e.preventDefault();
+    abrirAjuda();
+});
+
+// ============================================================
+// Modo "só comanda" — Ctrl+M. Em frente de caixa (busca-produto
+// na tela), alterna o modo onde o próximo Enter no input só tenta
+// como comanda, sem fallback pra produto. Evita conflito entre
+// EAN de produto e código de comanda com mesmo dígito.
+// ============================================================
+document.addEventListener('keydown', (e) => {
+    if (!e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (e.key.toLowerCase() !== 'm') return;
+    if (!document.getElementById('busca-produto')) return;
+    e.preventDefault();
+    window.__pdvToggleModoComanda?.();
+});
+
+// Ctrl+, global — funciona em SPLASH e em frente de caixa. O fluxo
+// completo (exigirAdmin + abrirConfigIntegracao) é definido logo abaixo
+// no escopo de módulo, então roda em ambos os modos sem fallback.
+document.addEventListener('keydown', (e) => {
+    if (!e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    if (e.key !== ',') return;
+    e.preventDefault();
+    exigirAdmin('Configurações da integração', abrirConfigIntegracao);
 });
 
 // Esc fecha modais em QUALQUER tela (inclusive na splash, onde antes só
@@ -262,195 +285,328 @@ function aplicarBarras(ativo, total, durMs) {
 }
 
 // ============================================================
+// Admin auth + Config integração — escopo de módulo (disponível em
+// splash E em frente de caixa). Antes ficava dentro de !emSplash e Ctrl+,
+// na tela inicial não funcionava (mostrava toast de fallback).
+// ============================================================
+
+// ====================================================================
+// Elevação de privilégio admin sob demanda
+//
+// Qualquer ação que exija perfil admin (sincronizar operadores, abrir
+// cadastro, etc.) passa por exigirAdmin('título da ação', acao). Se o
+// operador atual já é admin, acao() roda direto. Senão, abre o modal
+// de autorização, valida no servidor (admin_autorizar.php), recebe uma
+// janela de 5 min e roda acao(). A elevação fica na sessão PHP.
+// Em modo splash, admin_autorizar exige login — mas como o operador
+// admin do seed faz login local, a senha do admin valida na sequência.
+// ====================================================================
+let acaoPendenteAdmin = null;
+function exigirAdmin(titulo, acao) {
+    if (typeof acao !== 'function') return;
+    acaoPendenteAdmin = acao;
+    document.getElementById('adm-titulo').textContent = titulo || 'Autorização do Administrador';
+    document.getElementById('adm-mensagem').textContent =
+        `"${titulo}" exige a senha do administrador.`;
+    document.getElementById('adm-senha').value = '';
+    document.getElementById('adm-erro').textContent = '';
+    modal.abrir('modal-admin-auth');
+}
+
+/**
+ * Executa fn() e, se vier 403 (elevação expirada/ausente), abre o modal
+ * de autorização e tenta de novo. Usado em ações longas dentro do
+ * cadastro de operadores — a janela de 5 min pode acabar antes do
+ * usuário terminar o formulário.
+ */
+async function chamarComoAdmin(titulo, fn) {
+    try {
+        return await fn();
+    } catch (err) {
+        if (err?.status !== 403) throw err;
+        return await new Promise((resolve, reject) => {
+            exigirAdmin(titulo, async () => {
+                try { resolve(await fn()); }
+                catch (e2) { reject(e2); }
+            });
+        });
+    }
+}
+
+document.getElementById('form-admin-auth')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const senha  = document.getElementById('adm-senha').value;
+    const erroEl = document.getElementById('adm-erro');
+    erroEl.textContent = '';
+    if (!senha) {
+        erroEl.textContent = 'Informe a senha de administrador';
+        return;
+    }
+    const stop = loading('Verificando senha…');
+    try {
+        await api.adminAutorizar(senha);
+        toast('Autorização concedida', 'sucesso', 3000);
+        modal.fechar('modal-admin-auth');
+        const acao = acaoPendenteAdmin;
+        acaoPendenteAdmin = null;
+        if (acao) acao();
+    } catch (err) {
+        erroEl.textContent = err?.message || 'Falha na autorização';
+    } finally { stop(); }
+});
+
+// --- Alterar a senha do admin ---
+function abrirTrocarSenha() {
+    document.getElementById('adm-ts-atual').value = '';
+    document.getElementById('adm-ts-nova').value  = '';
+    document.getElementById('adm-ts-conf').value  = '';
+    document.getElementById('adm-ts-erro').textContent = '';
+    modal.fechar('modal-admin-auth');
+    modal.abrir('modal-admin-trocar-senha');
+}
+document.getElementById('adm-trocar-senha')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    abrirTrocarSenha();
+});
+document.getElementById('adm-ts-atual')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+        e.preventDefault();
+        document.getElementById('adm-ts-nova')?.focus();
+    }
+});
+document.getElementById('adm-ts-nova')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+        e.preventDefault();
+        document.getElementById('adm-ts-conf')?.focus();
+    }
+});
+
+document.getElementById('form-admin-trocar-senha')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const atual = document.getElementById('adm-ts-atual').value;
+    const nova  = document.getElementById('adm-ts-nova').value;
+    const conf  = document.getElementById('adm-ts-conf').value;
+    const erro  = document.getElementById('adm-ts-erro');
+    erro.textContent = '';
+    if (!atual || !nova) { erro.textContent = 'Preencha todos os campos';   return; }
+    if (nova.length < 4) { erro.textContent = 'Nova senha precisa ter pelo menos 4 caracteres'; return; }
+    if (nova !== conf)   { erro.textContent = 'Confirmação não bate com a nova senha'; return; }
+    const stop = loading('Salvando nova senha…');
+    try {
+        await api.adminTrocarSenha(atual, nova, conf);
+        toast('Senha de administrador alterada', 'sucesso', 4000);
+        modal.fechar('modal-admin-trocar-senha');
+    } catch (err) {
+        erro.textContent = err?.message || 'Falha ao alterar senha';
+    } finally { stop(); }
+});
+
+// ============== Configurações da integração (Ctrl+,) ==============
+const CFG_CAMPOS = [
+    'API_URL', 'API_TOKEN', 'PDV_ID', 'PDV_NOME', 'HTTP_TIMEOUT', 'SLIDES_INTERVALO_MS',
+    'ENDPOINT_PRODUTOS', 'ENDPOINT_OPERADORES', 'ENDPOINT_OPERADOR_LOGIN',
+    'ENDPOINT_VENDAS', 'ENDPOINT_CUPOM', 'ENDPOINT_COMANDAS', 'ENDPOINT_FECHAMENTOS',
+    // v6 — banco compartilhado
+    'PDV_ROLE', 'PDV_SERVIDOR_HOST', 'PDV_SERVIDOR_PORTA', 'PDV_SERVIDOR_BANCO',
+    'PDV_SERVIDOR_USUARIO', 'PDV_SERVIDOR_SENHA', 'PDV_SERVIDOR_TIMEOUT',
+];
+
+function atualizarBlocoServidor() {
+    const role = document.getElementById('cfg-PDV_ROLE')?.value || 'standalone';
+    const bloco = document.getElementById('cfg-servidor-bloco');
+    if (!bloco) return;
+    // O bloco aparece tanto pra servidor (admin precisa confirmar credenciais
+    // locais) quanto pra cliente (admin precisa apontar pro servidor remoto).
+    bloco.hidden = (role === 'standalone');
+
+    // Em modo "servidor", o host é SEMPRE o MariaDB local desta máquina —
+    // se o admin deixou um IP de outro PDV (porque configurou como cliente
+    // antes), o sistema tentaria conectar fora e dispararia RuntimeException
+    // no bootstrap. Sobrescrevemos pra 127.0.0.1 e bloqueamos a edição.
+    const hostEl = document.getElementById('cfg-PDV_SERVIDOR_HOST');
+    if (hostEl) {
+        if (role === 'servidor') {
+            hostEl.value = '127.0.0.1';
+            hostEl.readOnly = true;
+            hostEl.title = 'Em modo servidor, o host é sempre o MariaDB local (127.0.0.1).';
+        } else {
+            hostEl.readOnly = false;
+            hostEl.title = '';
+        }
+    }
+}
+
+function renderEstadoBanco(modo, driver, erroConexao) {
+    const el = document.getElementById('cfg-db-estado');
+    if (!el) return;
+    const mapaModo = {
+        standalone:      { txt: 'banco local',           cls: 'ok'  },
+        servidor:        { txt: 'servidor — MariaDB ok', cls: 'ok'  },
+        cliente_online:  { txt: 'cliente — MariaDB ok',  cls: 'ok'  },
+        cliente_offline: { txt: 'cliente OFFLINE',       cls: 'erro'},
+    };
+    const info = mapaModo[modo] || { txt: modo || 'desconhecido', cls: 'ok' };
+    el.textContent = info.txt;
+    el.className = 'db-estado ' + info.cls;
+    if (erroConexao) el.title = erroConexao;
+}
+
+async function abrirConfigIntegracao() {
+    const stop = loading('Carregando configurações…');
+    try {
+        const r = await chamarComoAdmin('Configurações da integração',
+            () => api.configListar());
+        const valores = r.config || {};
+        CFG_CAMPOS.forEach(k => {
+            const el = document.getElementById('cfg-' + k);
+            if (el) el.value = valores[k] ?? '';
+        });
+        // Reflete o estado atual do banco (modo + última falha) na header do bloco.
+        renderEstadoBanco(valores.__db_modo, valores.__db_driver, valores.__db_erro_conexao);
+        atualizarBlocoServidor();
+        document.getElementById('cfg-msg').textContent = '';
+        document.getElementById('cfg-db-msg').textContent = '';
+        // Reseta o painel de sync (cada vez que o modal abre, começa do zero).
+        resetarSyncPainel?.();
+        modal.abrir('modal-config-integracao');
+    } catch (err) {
+        toast('Falha ao carregar configurações: ' + (err?.message || ''), 'erro', 6000);
+    } finally { stop(); }
+}
+
+function coletarConfig() {
+    const dados = {};
+    CFG_CAMPOS.forEach(k => {
+        const el = document.getElementById('cfg-' + k);
+        if (el) dados[k] = el.value;
+    });
+    return dados;
+}
+
+document.getElementById('form-config-integracao')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const msg = document.getElementById('cfg-msg');
+    msg.textContent = '';
+    const stop = loading('Salvando configurações…');
+    try {
+        const r = await chamarComoAdmin('Salvar configurações',
+            () => api.configSalvar(coletarConfig()));
+        toast(`Configurações salvas (${(r.alteradas || []).length} campo(s))`, 'sucesso', 4500);
+        // Não fecha o modal — deixa o operador continuar pra sincronizar
+        // logo em seguida sem precisar reabrir.
+        window.__pdvSync?.atualizar?.();
+    } catch (err) {
+        msg.textContent = err?.message || 'Falha ao salvar';
+    } finally { stop(); }
+});
+
+// Mostrar/ocultar bloco de servidor conforme o papel selecionado.
+document.getElementById('cfg-PDV_ROLE')?.addEventListener('change', atualizarBlocoServidor);
+
+// Testar conexão com o MariaDB do PDV servidor (mensagens detalhadas vêm
+// de /api/config_testar_db.php — classifica connection refused, access
+// denied, unknown database, driver ausente etc.).
+document.getElementById('cfg-testar-db')?.addEventListener('click', async () => {
+    const msg = document.getElementById('cfg-db-msg');
+    msg.textContent = '';
+    msg.className = 'db-mensagem';
+    const stop = loading('Testando conexão com o banco do servidor…');
+    try {
+        const dados = coletarConfig();
+        const r = await chamarComoAdmin('Testar banco do servidor',
+            () => api.configTestarDb({
+                PDV_SERVIDOR_HOST:    dados.PDV_SERVIDOR_HOST,
+                PDV_SERVIDOR_PORTA:   dados.PDV_SERVIDOR_PORTA,
+                PDV_SERVIDOR_BANCO:   dados.PDV_SERVIDOR_BANCO,
+                PDV_SERVIDOR_USUARIO: dados.PDV_SERVIDOR_USUARIO,
+                PDV_SERVIDOR_SENHA:   dados.PDV_SERVIDOR_SENHA,
+                PDV_SERVIDOR_TIMEOUT: dados.PDV_SERVIDOR_TIMEOUT,
+            }));
+        msg.textContent = r?.mensagem || 'Conexão OK';
+        msg.className = 'db-mensagem ok';
+        toast(r?.mensagem || 'Banco respondeu OK', 'sucesso', 5000);
+    } catch (err) {
+        msg.textContent = err?.message || 'Falha ao conectar';
+        msg.className = 'db-mensagem erro';
+        toast('Falha ao conectar ao banco: ' + (err?.message || ''), 'erro', 8000);
+    } finally { stop(); }
+});
+
+document.getElementById('cfg-testar')?.addEventListener('click', async () => {
+    const msg = document.getElementById('cfg-msg');
+    msg.textContent = '';
+    const stop = loading('Testando conexão com o ERP…');
+    try {
+        const dados = coletarConfig();
+        await chamarComoAdmin('Testar conexão',
+            () => api.configTestar({
+                API_URL:   dados.API_URL,
+                API_TOKEN: dados.API_TOKEN,
+                PDV_NOME:  dados.PDV_NOME,
+            }));
+        toast('Conexão OK com o ERP', 'sucesso', 4000);
+    } catch (err) {
+        toast('Falha na conexão: ' + (err?.message || ''), 'erro', 6000);
+    } finally { stop(); }
+});
+
+// ============== Sincronização sequencial (dentro do modal de config) ==============
+// Botões "Operadores → Produtos → Comandas". Cada um chama um endpoint
+// e libera o próximo só depois do sucesso. Permite popular o PDV pré-login
+// quando ele acabou de ser configurado pra um novo ERP.
+const SYNC_PASSOS = [
+    { id: 'sync-operadores', api: 'operadoresSync', rotulo: 'Operadores' },
+    { id: 'sync-produtos',   api: 'cargaProdutos',  rotulo: 'Produtos'   },
+    { id: 'sync-comandas',   api: 'comandasSync',   rotulo: 'Comandas'   },
+];
+
+function resetarSyncPainel() {
+    SYNC_PASSOS.forEach((p, idx) => {
+        const btn = document.getElementById(p.id);
+        const sta = document.getElementById(p.id + '-status');
+        if (btn) btn.disabled = (idx !== 0); // só o primeiro começa habilitado
+        if (sta) { sta.textContent = ''; sta.className = 'sync-status'; }
+    });
+}
+
+async function executarSync(idx) {
+    const passo = SYNC_PASSOS[idx];
+    const btn = document.getElementById(passo.id);
+    const sta = document.getElementById(passo.id + '-status');
+    if (!btn || !sta) return;
+    btn.disabled = true;
+    sta.textContent = 'Sincronizando…';
+    sta.className = 'sync-status andamento';
+    try {
+        const r = await chamarComoAdmin(`Sincronizar ${passo.rotulo}`,
+            () => api[passo.api]());
+        // Cada Service retorna um `mensagem` legível (ex.: "Operadores:
+        // 12 novo(s), 3 atualizado(s)"). Caímos pra um genérico se ausente.
+        sta.textContent = r?.mensagem || 'OK';
+        sta.className = 'sync-status ok';
+        // Libera o próximo passo.
+        const prox = SYNC_PASSOS[idx + 1];
+        if (prox) {
+            const btnProx = document.getElementById(prox.id);
+            if (btnProx) btnProx.disabled = false;
+        } else {
+            toast('Sincronização inicial concluída', 'sucesso', 5000);
+        }
+    } catch (err) {
+        sta.textContent = 'Falha: ' + (err?.message || 'erro');
+        sta.className = 'sync-status erro';
+        btn.disabled = false; // permite retry
+    }
+}
+
+SYNC_PASSOS.forEach((p, idx) => {
+    document.getElementById(p.id)?.addEventListener('click', () => executarSync(idx));
+});
+
+// ============================================================
 // APP — caixa aberto (frente de caixa)
 // ============================================================
 if (!emSplash) {
-
-    // ====================================================================
-    // Elevação de privilégio admin sob demanda
-    //
-    // Qualquer ação que exija perfil admin (sincronizar operadores, abrir
-    // cadastro, etc.) passa por exigirAdmin('título da ação', acao). Se o
-    // operador atual já é admin, acao() roda direto. Senão, abre o modal
-    // de autorização, valida no servidor (admin_autorizar.php), recebe uma
-    // janela de 5 min e roda acao(). A elevação fica na sessão PHP.
-    // ====================================================================
-    let acaoPendenteAdmin = null;
-    function exigirAdmin(titulo, acao) {
-        if (typeof acao !== 'function') return;
-        // Mesmo se for admin, ainda passamos pela autorização — a senha é a
-        // única forma de provar identidade fora da sessão (consistente com
-        // o que o backend exige). Se quiser bypass para admin, basta:
-        // if (ehAdmin) { acao(); return; }
-        acaoPendenteAdmin = acao;
-        document.getElementById('adm-titulo').textContent = titulo || 'Autorização do Administrador';
-        document.getElementById('adm-mensagem').textContent =
-            `"${titulo}" exige a senha do administrador.`;
-        document.getElementById('adm-senha').value = '';
-        document.getElementById('adm-erro').textContent = '';
-        modal.abrir('modal-admin-auth');
-    }
-
-    /**
-     * Executa fn() e, se vier 403 (elevação expirada/ausente), abre o modal
-     * de autorização e tenta de novo. Usado em ações longas dentro do
-     * cadastro de operadores — a janela de 5 min pode acabar antes do
-     * usuário terminar o formulário.
-     */
-    async function chamarComoAdmin(titulo, fn) {
-        try {
-            return await fn();
-        } catch (err) {
-            if (err?.status !== 403) throw err;
-            return await new Promise((resolve, reject) => {
-                exigirAdmin(titulo, async () => {
-                    try { resolve(await fn()); }
-                    catch (e2) { reject(e2); }
-                });
-            });
-        }
-    }
-
-    document.getElementById('form-admin-auth')?.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const senha  = document.getElementById('adm-senha').value;
-        const erroEl = document.getElementById('adm-erro');
-        erroEl.textContent = '';
-        if (!senha) {
-            erroEl.textContent = 'Informe a senha de administrador';
-            return;
-        }
-        const stop = loading('Verificando senha…');
-        try {
-            await api.adminAutorizar(senha);
-            toast('Autorização concedida', 'sucesso', 3000);
-            modal.fechar('modal-admin-auth');
-            const acao = acaoPendenteAdmin;
-            acaoPendenteAdmin = null;
-            if (acao) acao();
-        } catch (err) {
-            erroEl.textContent = err?.message || 'Falha na autorização';
-        } finally { stop(); }
-    });
-
-    // --- Alterar a senha do admin ---
-    function abrirTrocarSenha() {
-        document.getElementById('adm-ts-atual').value = '';
-        document.getElementById('adm-ts-nova').value  = '';
-        document.getElementById('adm-ts-conf').value  = '';
-        document.getElementById('adm-ts-erro').textContent = '';
-        // Fecha o modal de autorização caso esteja aberto — o trocar senha
-        // tem fluxo próprio (senha atual já valida o usuário).
-        modal.fechar('modal-admin-auth');
-        modal.abrir('modal-admin-trocar-senha');
-    }
-    document.getElementById('adm-trocar-senha')?.addEventListener('click', (e) => {
-        e.preventDefault();
-        abrirTrocarSenha();
-    });
-    // Enter avança campo a campo (atual → nova → confirmar). No último, o
-    // submit nativo do form cuida.
-    document.getElementById('adm-ts-atual')?.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            document.getElementById('adm-ts-nova')?.focus();
-        }
-    });
-    document.getElementById('adm-ts-nova')?.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            document.getElementById('adm-ts-conf')?.focus();
-        }
-    });
-
-    document.getElementById('form-admin-trocar-senha')?.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const atual = document.getElementById('adm-ts-atual').value;
-        const nova  = document.getElementById('adm-ts-nova').value;
-        const conf  = document.getElementById('adm-ts-conf').value;
-        const erro  = document.getElementById('adm-ts-erro');
-        erro.textContent = '';
-        if (!atual || !nova) { erro.textContent = 'Preencha todos os campos';   return; }
-        if (nova.length < 4) { erro.textContent = 'Nova senha precisa ter pelo menos 4 caracteres'; return; }
-        if (nova !== conf)   { erro.textContent = 'Confirmação não bate com a nova senha'; return; }
-        const stop = loading('Salvando nova senha…');
-        try {
-            await api.adminTrocarSenha(atual, nova, conf);
-            toast('Senha de administrador alterada', 'sucesso', 4000);
-            modal.fechar('modal-admin-trocar-senha');
-        } catch (err) {
-            erro.textContent = err?.message || 'Falha ao alterar senha';
-        } finally { stop(); }
-    });
-
-    // ============== Configurações da integração (Ctrl+,) ==============
-    const CFG_CAMPOS = [
-        'API_URL', 'API_TOKEN', 'PDV_ID', 'PDV_NOME', 'HTTP_TIMEOUT', 'SLIDES_INTERVALO_MS',
-        'ENDPOINT_PRODUTOS', 'ENDPOINT_OPERADORES', 'ENDPOINT_OPERADOR_LOGIN',
-        'ENDPOINT_VENDAS', 'ENDPOINT_CUPOM', 'ENDPOINT_COMANDAS', 'ENDPOINT_FECHAMENTOS',
-    ];
-
-    async function abrirConfigIntegracao() {
-        const stop = loading('Carregando configurações…');
-        try {
-            const r = await chamarComoAdmin('Configurações da integração',
-                () => api.configListar());
-            const valores = r.config || {};
-            CFG_CAMPOS.forEach(k => {
-                const el = document.getElementById('cfg-' + k);
-                if (el) el.value = valores[k] ?? '';
-            });
-            document.getElementById('cfg-msg').textContent = '';
-            modal.abrir('modal-config-integracao');
-        } catch (err) {
-            toast('Falha ao carregar configurações: ' + (err?.message || ''), 'erro', 6000);
-        } finally { stop(); }
-    }
-
-    function coletarConfig() {
-        const dados = {};
-        CFG_CAMPOS.forEach(k => {
-            const el = document.getElementById('cfg-' + k);
-            if (el) dados[k] = el.value;
-        });
-        return dados;
-    }
-
-    document.getElementById('form-config-integracao')?.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const msg = document.getElementById('cfg-msg');
-        msg.textContent = '';
-        const stop = loading('Salvando configurações…');
-        try {
-            const r = await chamarComoAdmin('Salvar configurações',
-                () => api.configSalvar(coletarConfig()));
-            toast(`Configurações salvas (${(r.alteradas || []).length} campo(s))`, 'sucesso', 4500);
-            modal.fechar('modal-config-integracao');
-            // Atualiza o status de conexão imediatamente após salvar.
-            window.__pdvSync?.atualizar?.();
-        } catch (err) {
-            msg.textContent = err?.message || 'Falha ao salvar';
-        } finally { stop(); }
-    });
-
-    document.getElementById('cfg-testar')?.addEventListener('click', async () => {
-        const msg = document.getElementById('cfg-msg');
-        msg.textContent = '';
-        const stop = loading('Testando conexão com o ERP…');
-        try {
-            const dados = coletarConfig();
-            // Só envia campos relevantes pra teste — evita gravar antes da hora.
-            await chamarComoAdmin('Testar conexão',
-                () => api.configTestar({
-                    API_URL:   dados.API_URL,
-                    API_TOKEN: dados.API_TOKEN,
-                    PDV_NOME:  dados.PDV_NOME,
-                }));
-            toast('Conexão OK com o ERP', 'sucesso', 4000);
-        } catch (err) {
-            toast('Falha na conexão: ' + (err?.message || ''), 'erro', 6000);
-        } finally { stop(); }
-    });
 
     // ⎋ no topbar = Sair completo (= F12). Reaproveita o fluxo do fechamento de
     // caixa, garantindo que a sessão é encerrada e que a próxima abertura volta
@@ -474,7 +630,13 @@ if (!emSplash) {
 
     async function reiniciarCaixa() {
         if (!carrinho.vazio()) {
-            if (!confirm('Há itens no carrinho. Reiniciar mesmo assim cancelará a venda atual.')) return;
+            const ok = await confirmar({
+                titulo:   'Reiniciar caixa?',
+                mensagem: 'Há itens no carrinho. Reiniciar agora cancelará a venda atual.',
+                confirmar:'Reiniciar mesmo assim',
+                perigoso: true,
+            });
+            if (!ok) return;
             carrinho.limpar();
         }
         const stop = loading('Reiniciando caixa…');
@@ -561,6 +723,67 @@ if (!emSplash) {
     syncEl?.addEventListener('click', reenviarPendentes);
     atualizarSync();
     setInterval(atualizarSync, 15000);
+
+    // ===== Banner de estado do banco compartilhado (v6) =====
+    // Polling separado pra detectar quando o PDV cliente perdeu o servidor.
+    // Clicar no banner abre o modal de configuração no bloco correspondente.
+    const dbBannerEl = document.getElementById('db-banner');
+    const dbBannerTexto = dbBannerEl?.querySelector('.db-banner-texto');
+
+    async function atualizarEstadoBanco() {
+        if (!dbBannerEl) return;
+        try {
+            const e = await api.dbEstado();
+            if (e.modo === 'cliente_offline') {
+                dbBannerEl.hidden = false;
+                dbBannerEl.classList.remove('aviso');
+                dbBannerEl.classList.add('erro');
+                dbBannerTexto.textContent = `PDV servidor ${e.servidor?.host || ''} offline`;
+                dbBannerEl.title = e.detalhe || e.erro || 'Sem conexão com o PDV servidor';
+            } else {
+                // Online — mas pode ter pendências do outage anterior.
+                try {
+                    const off = await api.syncOfflineStatus();
+                    if ((off.pendentes || 0) > 0) {
+                        dbBannerEl.hidden = false;
+                        dbBannerEl.classList.remove('erro');
+                        dbBannerEl.classList.add('aviso');
+                        dbBannerTexto.textContent = `${off.pendentes} venda(s) offline a sincronizar — clique`;
+                        dbBannerEl.title = 'Clique para enviar as vendas feitas durante o outage para o PDV servidor.';
+                        dbBannerEl.dataset.acao = 'drenar';
+                    } else {
+                        dbBannerEl.hidden = true;
+                        dbBannerEl.dataset.acao = '';
+                    }
+                } catch {
+                    dbBannerEl.hidden = true;
+                }
+            }
+        } catch {
+            // Se o próprio endpoint falha (improvável: ele só lê estado), não
+            // tocamos no banner — evita "piscar" desnecessariamente.
+        }
+    }
+
+    dbBannerEl?.addEventListener('click', async () => {
+        // Em modo offline: abrir config pra admin trocar IP/papel.
+        // Em modo online com pendentes: drenar vendas locais pro servidor.
+        if (dbBannerEl.dataset.acao === 'drenar') {
+            const stop = loading('Sincronizando vendas offline com o servidor…');
+            try {
+                const r = await api.syncOfflineDrenar();
+                toast(r.mensagem || 'Vendas sincronizadas', r.falhas ? 'aviso' : 'sucesso', 6000);
+                atualizarEstadoBanco();
+            } catch (err) {
+                toast('Falha ao sincronizar offline: ' + (err?.message || ''), 'erro', 7000);
+            } finally { stop(); }
+            return;
+        }
+        abrirConfigIntegracao?.();
+    });
+
+    atualizarEstadoBanco();
+    setInterval(atualizarEstadoBanco, 20000);
     window.addEventListener('online',  atualizarSync);
     window.addEventListener('offline', () => pintarSync({ online: false, pendentes: syncEstado.pendentes }));
     window.__pdvSync = { atualizar: atualizarSync };
@@ -679,7 +902,13 @@ if (!emSplash) {
     });
 
     async function desativarOperador(id) {
-        if (!confirm('Desativar este operador? Ele não poderá mais fazer login.')) return;
+        const ok = await confirmar({
+            titulo:    'Desativar operador?',
+            mensagem:  'Ele não poderá mais fazer login no PDV.',
+            confirmar: 'Desativar',
+            perigoso:  true,
+        });
+        if (!ok) return;
         try {
             await chamarComoAdmin('Desativar operador', () => api.operadorExcluir(id));
             toast('Operador desativado', 'sucesso');
@@ -707,15 +936,47 @@ if (!emSplash) {
         }
     }
 
+    // ----- Modo "só comanda" -----
+    // Ativado por Ctrl+H (handler global no topo do app.js). Quando ativo,
+    // o próximo Enter no busca-produto só tenta a busca como comanda — sem
+    // fallback pra produto. Resolve conflito quando código de comanda e EAN
+    // de produto coincidem. Sai automaticamente após bipar com sucesso ou
+    // ao pressionar Esc/Ctrl+H novamente.
+    const PLACEHOLDER_PADRAO = 'Bipe o código de barras ou digite o código do produto e pressione ENTER';
+    const PLACEHOLDER_COMANDA = '🧾 MODO COMANDA — bipe a comanda (Ctrl+M ou Esc para sair)';
+    let modoComandaOnly = false;
+    function pintarModoComanda() {
+        if (!buscaInput) return;
+        if (modoComandaOnly) {
+            buscaInput.classList.add('modo-comanda');
+            buscaInput.placeholder = PLACEHOLDER_COMANDA;
+        } else {
+            buscaInput.classList.remove('modo-comanda');
+            buscaInput.placeholder = PLACEHOLDER_PADRAO;
+        }
+    }
+    window.__pdvToggleModoComanda = () => {
+        modoComandaOnly = !modoComandaOnly;
+        pintarModoComanda();
+        buscaInput?.focus();
+        if (modoComandaOnly) {
+            toast('Modo comanda ativado (Ctrl+M) — Enter só bipa comanda', 'aviso', 3500);
+        }
+    };
+
     async function tentarCarregarComanda(codigo) {
         // Tenta como comanda primeiro. Retorna true se carregou.
         try {
             const r = await api.buscarComanda(codigo);
             if (!r.comanda || r.comanda.status !== 'aberta') return false;
             if (!carrinho.vazio()) {
-                if (!confirm(`O carrinho tem itens. Substituir pelos itens da comanda ${r.comanda.codigo}?`)) {
-                    return true;   // user recusou — tratado como "intenção de comanda"
-                }
+                const ok = await confirmar({
+                    titulo:    `Carregar comanda ${r.comanda.codigo}?`,
+                    mensagem:  `Há itens no carrinho. Eles serão substituídos pelos itens da comanda.`,
+                    confirmar: 'Substituir',
+                    perigoso:  true,
+                });
+                if (!ok) return true;   // user recusou — tratado como "intenção de comanda"
                 carrinho.limpar();
             }
             (r.itens || []).forEach(it => {
@@ -740,13 +1001,39 @@ if (!emSplash) {
     }
 
     buscaInput?.addEventListener('keydown', async (e) => {
+        // Esc no busca: se modo comanda está ativo, sai do modo sem perder
+        // o que estiver digitado. Bubble preventDefault pra não cair no
+        // handler global de Esc (que fecha modais).
+        if (e.key === 'Escape' && modoComandaOnly) {
+            modoComandaOnly = false;
+            pintarModoComanda();
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+        }
         if (e.key !== 'Enter') return;
         e.preventDefault();
         const valor = buscaInput.value.trim();
         if (!valor) return;
         const qtd = Number(qtdInput.value) || 1;
 
-        // Bipou uma comanda? (Tenta antes do produto; o endpoint é local e rápido.)
+        // Modo comanda-only (Ctrl+M ativo): só tenta como comanda, sem
+        // fallback de produto. Se não achar, mostra erro específico.
+        if (modoComandaOnly) {
+            const ok = await tentarCarregarComanda(valor);
+            buscaInput.value = '';
+            qtdInput.value = 1;
+            if (ok) {
+                modoComandaOnly = false;
+                pintarModoComanda();
+            } else {
+                toast(`Comanda "${valor}" não encontrada`, 'erro', 4500);
+            }
+            buscaInput.focus();
+            return;
+        }
+
+        // Comportamento padrão: tenta comanda primeiro, cai pra produto.
         if (await tentarCarregarComanda(valor)) {
             buscaInput.value = '';
             qtdInput.value = 1;
@@ -796,6 +1083,23 @@ if (!emSplash) {
     document.addEventListener('keydown', (e) => {
         // Esc é tratado no handler global (módulo) — não duplicar aqui.
 
+        // ----- Atalhos do modal de pagamento (F9) — Ctrl+D/B/C/P/O ------
+        // Ganha prioridade sobre os outros Ctrl+letra abaixo. Importante
+        // pra Ctrl+O (Outros) não colidir com "Sincronizar operadores" e
+        // pra Ctrl+P (PIX) não cair no print do navegador.
+        const modalPag = document.getElementById('modal-pagamento');
+        if (modalPag && !modalPag.hidden
+            && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+            const mapa = { d: 'dinheiro', c: 'credito', b: 'debito', p: 'pix', o: 'outros' };
+            const f = mapa[e.key.toLowerCase()];
+            if (f) {
+                e.preventDefault();
+                e.stopPropagation();
+                modalPag.querySelector(`.forma[data-forma="${f}"]`)?.click();
+                return;
+            }
+        }
+
         // ----- Combos com Ctrl ------------------------------------------
         // Combos com SHIFT são separados — não queremos que Ctrl+Shift+R do
         // navegador (hard reload) caia no reiniciar caixa, por exemplo.
@@ -810,11 +1114,8 @@ if (!emSplash) {
         }
         if (e.ctrlKey && !e.altKey && !e.shiftKey) {
             const k = e.key.toLowerCase();
-            if (e.key === ',' || k === ',') {  // Ctrl+, — Configurações da integração
-                e.preventDefault();
-                exigirAdmin('Configurações da integração', abrirConfigIntegracao);
-                return;
-            }
+            // Ctrl+, é tratado no handler GLOBAL (no topo do app.js) que chama
+            // window.__pdvAbrirConfigIntegracao quando estamos em modo app.
             if (k === 'r') {                // Reiniciar caixa (troca de operador)
                 e.preventDefault();
                 reiniciarCaixa();
@@ -834,19 +1135,8 @@ if (!emSplash) {
                 abrirFechamento();
                 return;
             }
-            // Ctrl+H e Ctrl+, são tratados pelos handlers globais (acima do bloco app).
-        }
-
-        // ----- Atalhos do modal de pagamento (F9) -----------------------
-        const modalPag = document.getElementById('modal-pagamento');
-        if (modalPag && !modalPag.hidden) {
-            const mapa = { d: 'dinheiro', c: 'credito', b: 'debito', p: 'pix', o: 'outros' };
-            const f = mapa[e.key.toLowerCase()];
-            if (f && document.activeElement?.tagName !== 'INPUT') {
-                e.preventDefault();
-                document.querySelector(`.forma[data-forma="${f}"]`)?.click();
-                return;
-            }
+            // Ctrl+H, Ctrl+M e Ctrl+, são tratados pelos handlers globais
+            // (no topo do app.js, fora do bloco !emSplash).
         }
 
         // ----- Atalhos F1–F12 -------------------------------------------
@@ -958,7 +1248,12 @@ if (!emSplash) {
 
     // ----- F3 Carga -----
     async function cargaProdutos() {
-        if (!confirm('Atualizar o catálogo de produtos a partir do ERP?\n\nIsso pode demorar alguns minutos.')) return;
+        const ok = await confirmar({
+            titulo:    'Atualizar catálogo de produtos?',
+            mensagem:  'Os produtos serão recarregados a partir do ERP. Isso pode demorar alguns minutos.',
+            confirmar: 'Atualizar',
+        });
+        if (!ok) return;
         const stop = loading('Carregando produtos do ERP…');
         try {
             const r = await api.cargaProdutos();
@@ -973,9 +1268,16 @@ if (!emSplash) {
         if (carrinho.vazio()) return toast('Carrinho vazio', 'aviso');
         if (!carrinho.removerSelecionado()) toast('Selecione um item para cancelar', 'aviso');
     }
-    function cancelarVenda() {
+    async function cancelarVenda() {
         if (carrinho.vazio()) return;
-        if (!confirm('Cancelar a venda inteira?')) return;
+        const ok = await confirmar({
+            titulo:    'Cancelar a venda inteira?',
+            mensagem:  'Todos os itens do carrinho serão removidos.',
+            confirmar: 'Cancelar venda',
+            cancelar:  'Manter',
+            perigoso:  true,
+        });
+        if (!ok) return;
         carrinho.limpar();
         ultimaVendaId = null;
         if (comandaAtiva) { comandaAtiva = null; pintarComandaAtiva(); }
@@ -1294,7 +1596,12 @@ if (!emSplash) {
     async function confirmarFechamento() {
         const informado = Number(document.getElementById('fc-informado').value);
         const obs = document.getElementById('fc-obs').value.trim();
-        if (!confirm('Confirmar o fechamento do caixa? Esta ação encerra a sessão.')) return;
+        const ok = await confirmar({
+            titulo:    'Fechar o caixa?',
+            mensagem:  'Esta ação encerra a sessão. Não é possível abrir novas vendas após o fechamento sem reabrir o caixa.',
+            confirmar: 'Fechar caixa',
+        });
+        if (!ok) return;
         const stop = loading('Fechando caixa…');
         try {
             const r = await api.caixaFechar({ valor_informado: informado, observacao: obs });

@@ -20,11 +20,21 @@ use App\Helpers\Env;
 use App\Helpers\Database;
 use App\Helpers\Auth;
 
-// Carrega .env e inicializa banco/sessão. Overrides do banco rodam DEPOIS
-// do Database::pdo() porque dependem dele e devem vencer o .env.
+// Ordem CRÍTICA (v6 cliente-servidor):
+//   1. Lê .env do disco (valores default).
+//   2. Abre SQLite LOCAL — não precisa do role ainda; só serve de fonte
+//      para os overrides de configuração gravados pela UI (Ctrl+,).
+//   3. Aplica overrides — agora PDV_ROLE/PDV_SERVIDOR_* refletem o que o
+//      admin configurou pela UI, e não mais o .env puro.
+//   4. Abre a conexão PRIMÁRIA do banco com o role correto (SQLite em
+//      standalone; MariaDB em servidor/cliente; fallback offline em cliente
+//      sem conexão).
+// Trocar essa ordem fazia o PDV ignorar a config gravada (bug do "PDV
+// servidor offline" quando o próprio PDV era o servidor).
 Env::load();
-Database::pdo();
+Database::pdoLocal();
 Env::aplicarOverrides();
+Database::pdo();
 Auth::iniciar();
 
 // Configurações de timezone e charset

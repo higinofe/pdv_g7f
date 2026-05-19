@@ -44,39 +44,40 @@ $jsVer  = max(
         </div>
         <div class="comanda-info">
             <span class="comanda-relogio" id="relogio">--:--:--</span>
+            <button type="button" class="btn-sair" id="btn-sync" title="Atualizar lista de comandas (F5)">⟳ Sincronizar ERP <span class="kbd-inline">F5</span></button>
             <button type="button" class="btn-sair" id="btn-sistema" title="Reiniciar / Desligar (Ctrl+Shift+P)">⏻ Sistema</button>
             <button type="button" class="btn-sair" id="btn-voltar" title="Voltar à tela inicial (Esc)">⎋ Sair</button>
         </div>
     </header>
 
     <main class="comanda-main">
-        <!-- Estado 1: nenhuma comanda aberta — pede para bipar -->
-        <section class="comanda-bip" id="tela-bip">
-            <h1>Bipe a comanda</h1>
-            <p class="hint">Aponte o leitor ou digite o código da comanda e pressione <kbd>Enter</kbd>.</p>
-            <input type="text" id="bip-comanda" class="bip-input"
-                   placeholder="Código da comanda" autocomplete="off"
-                   autofocus inputmode="numeric">
-            <p class="msg-erro" id="bip-erro"></p>
-            <div class="comanda-bip-rodape">
-                <button type="button" class="btn-secundario" id="btn-sync" title="Atualizar lista de comandas (F5)">⟳ Sincronizar com ERP <span class="kbd-inline">F5</span></button>
-            </div>
-        </section>
-
-        <!-- Estado 2: comanda aberta — bipa produtos -->
-        <section class="comanda-aberta" id="tela-itens" hidden>
-            <div class="comanda-cabecalho">
-                <div>
-                    <span class="comanda-label">Comanda</span>
+        <!-- Tela única: comanda input sempre no topo, badge inline ao lado
+             quando há comanda biped, demais linhas (produto/grid/rodapé)
+             aparecem só com comanda ativa. Mantém tudo "subido" para o
+             topo — sem grandes espaços em branco entre seções. -->
+        <section class="comanda-tela" id="tela-bip">
+            <!-- Linha 1: comanda input + badge + trocar -->
+            <div class="comanda-topo">
+                <label for="bip-comanda" class="comanda-bip-label">Bipa comanda</label>
+                <input type="text" id="bip-comanda" class="bip-input bip-input-compacto"
+                       placeholder="Código da comanda" autocomplete="off"
+                       autofocus inputmode="numeric">
+                <span class="comanda-badge" id="comanda-badge" hidden>
+                    <span class="comanda-label">Comanda biped</span>
                     <strong class="comanda-codigo" id="comanda-codigo">—</strong>
                     <span class="comanda-descricao" id="comanda-descricao"></span>
-                </div>
-                <button type="button" class="btn-secundario" id="btn-trocar">Trocar comanda</button>
+                </span>
+                <button type="button" class="btn-secundario btn-trocar" id="btn-trocar"
+                        title="Trocar para outra comanda" hidden>Trocar</button>
             </div>
 
-            <div class="comanda-bip-produto">
+            <p class="hint comanda-hint" id="bip-hint">Aponte o leitor ou digite o código e pressione <kbd>Enter</kbd>.</p>
+            <p class="msg-erro" id="bip-erro"></p>
+
+            <!-- Linha 2: produto input + qtde (só com comanda ativa) -->
+            <div class="comanda-linha-produto" id="tela-itens" hidden>
                 <label for="bip-produto">Bipe o produto</label>
-                <input type="text" id="bip-produto" class="bip-input"
+                <input type="text" id="bip-produto" class="bip-input bip-input-produto"
                        placeholder="Código ou código de barras" autocomplete="off"
                        inputmode="numeric">
                 <div class="comanda-qtd">
@@ -85,7 +86,8 @@ $jsVer  = max(
                 </div>
             </div>
 
-            <div class="comanda-grid-wrap">
+            <!-- Linha 3: grid de itens (só com comanda ativa) -->
+            <div class="comanda-grid-wrap" id="grid-wrap" hidden>
                 <table class="comanda-grid">
                     <thead>
                         <tr>
@@ -103,7 +105,8 @@ $jsVer  = max(
                 </table>
             </div>
 
-            <footer class="comanda-rodape">
+            <!-- Linha 4: rodapé (só com comanda ativa) -->
+            <footer class="comanda-rodape" id="rodape" hidden>
                 <div class="comanda-total">
                     <span>Total parcial</span>
                     <strong id="comanda-total">R$ 0,00</strong>
@@ -136,6 +139,20 @@ $jsVer  = max(
                     </button>
                 </div>
                 <p class="hint">Atalho: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd></p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal genérico de confirmação (substitui o confirm() nativo). -->
+    <div class="modal" id="modal-confirmar" hidden>
+        <div class="modal-card glass confirmar">
+            <header><h2 id="cf-titulo">Confirmar</h2><button class="btn-fechar" data-fechar>×</button></header>
+            <div class="modal-body">
+                <p class="cf-mensagem" id="cf-mensagem"></p>
+                <div class="cf-acoes">
+                    <button type="button" class="btn-secundario grande" id="cf-cancelar">Cancelar</button>
+                    <button type="button" class="btn-primario grande" id="cf-confirmar">Confirmar</button>
+                </div>
             </div>
         </div>
     </div>

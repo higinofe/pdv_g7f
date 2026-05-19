@@ -7,12 +7,15 @@ use App\Helpers\Database;
  * Comanda — pedido em aberto lançado no "terminal de comanda" (sem login)
  * e baixado em qualquer caixa quando o cliente vai pagar.
  *
- * Fluxo:
+ * Comanda é REUTILIZÁVEL (modelo "ficha de plástico" de restaurante):
  *   1. ERP cadastra a comanda (mesa, ficha, cliente) → /api/pdv/comandas?pdv=
  *   2. PDV puxa a lista e popula a tabela `comandas` (status=aberta).
  *   3. Terminal de comanda bipa o código e adiciona itens via lancarItem().
  *   4. Qualquer caixa bipa o mesmo código → carrega os itens no carrinho.
- *   5. Ao finalizar a venda, a comanda é marcada como finalizada.
+ *   5. Ao finalizar a venda, os itens da comanda são APAGADOS (a comanda
+ *      volta a ficar livre, com status='aberta' e 0 itens). O `venda_id`
+ *      guarda a última venda que usou a comanda (audit trail; o detalhe
+ *      dos itens vendidos vive em `venda_itens`).
  */
 class Comanda
 {
@@ -88,23 +91,24 @@ class Comanda
         if ($existente) {
             // Não sobrescreve status local "finalizada" com "aberta" do ERP:
             // se já baixamos, mantemos baixada até o ERP reabrir explicitamente.
+            $now = Database::now();
             $stmt = $pdo->prepare(
                 'UPDATE comandas
                     SET erp_id          = COALESCE(?, erp_id),
                         descricao       = ?,
-                        sincronizado_em = datetime("now","localtime"),
-                        atualizado_em   = datetime("now","localtime")
+                        sincronizado_em = ?,
+                        atualizado_em   = ?
                   WHERE id = ?'
             );
-            $stmt->execute([$erpId, $descricao, (int)$existente['id']]);
+            $stmt->execute([$erpId, $descricao, $now, $now, (int)$existente['id']]);
             return (int) $existente['id'];
         }
 
         $stmt = $pdo->prepare(
             'INSERT INTO comandas (codigo, erp_id, descricao, status, sincronizado_em)
-             VALUES (?, ?, ?, ?, datetime("now","localtime"))'
+             VALUES (?, ?, ?, ?, ?)'
         );
-        $stmt->execute([$codigo, $erpId, $descricao, $status]);
+        $stmt->execute([$codigo, $erpId, $descricao, $status, Database::now()]);
         return (int) $pdo->lastInsertId();
     }
 
@@ -139,8 +143,8 @@ class Comanda
         ]);
 
         Database::pdo()->prepare(
-            'UPDATE comandas SET atualizado_em = datetime("now","localtime") WHERE id = ?'
-        )->execute([$comandaId]);
+            'UPDATE comandas SET atualizado_em = ? WHERE id = ?'
+        )->execute([Database::now(), $comandaId]);
 
         return (int) Database::pdo()->lastInsertId();
     }
@@ -155,19 +159,38 @@ class Comanda
     }
 
     /**
-     * Marca a comanda como finalizada (após baixa no caixa).
-     * Idempotente — chamar de novo não muda nada.
+     * Libera a comanda após baixa no caixa: apaga os itens lançados e
+     * mantém a comanda com status='aberta' pra ser reutilizada (próximo
+     * cliente recebe a mesma ficha física). Guarda o venda_id da última
+     * baixa pra rastreabilidade — o detalhe dos itens vendidos fica em
+     * `venda_itens` (cópia feita no momento da finalização).
+     *
+     * Idempotente: chamar de novo só re-executa o DELETE (sem efeito) e
+     * sobrescreve o venda_id pra mesma venda — não causa inconsistência.
      */
     public static function finalizar(int $comandaId, int $vendaId): void
     {
-        $stmt = Database::pdo()->prepare(
-            "UPDATE comandas
-                SET status = 'finalizada',
-                    venda_id = ?,
-                    atualizado_em = datetime('now','localtime')
-              WHERE id = ? AND status = 'aberta'"
-        );
-        $stmt->execute([$vendaId, $comandaId]);
+        $pdo = Database::pdo();
+        $pdo->beginTransaction();
+        try {
+            // 1) Registra a última venda que baixou a comanda.
+            $upd = $pdo->prepare(
+                "UPDATE comandas
+                    SET venda_id      = ?,
+                        atualizado_em = ?
+                  WHERE id = ?"
+            );
+            $upd->execute([$vendaId, Database::now(), $comandaId]);
+
+            // 2) Libera a comanda pra reutilização: remove os itens lançados.
+            $del = $pdo->prepare('DELETE FROM comanda_itens WHERE comanda_id = ?');
+            $del->execute([$comandaId]);
+
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
     }
 
     /** Apaga todos os itens lançados (usado se o operador "cancelar" a comanda no terminal). */

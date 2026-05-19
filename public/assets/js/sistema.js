@@ -3,7 +3,7 @@
 // isso é um módulo isolado, sem depender de api.js (comanda.js não importa
 // api.js para evitar pegar a sessão).
 
-import { toast, loading, modal } from './ui.js';
+import { toast, loading, modal, confirmar } from './ui.js';
 
 const acoes = {
     reboot: {
@@ -22,9 +22,29 @@ async function executar(acao) {
     const def = acoes[acao];
     if (!def) return;
     // Confirmação dupla — evita acionamento acidental em meio a uma venda.
-    if (!confirm(`Tem certeza que deseja ${def.verbo.toUpperCase()} o computador?`)) return;
+    const ok = await confirmar({
+        titulo:    `${def.rotulo} o computador?`,
+        mensagem:  `Tem certeza que deseja ${def.verbo} o computador? Vendas em andamento serão perdidas.`,
+        confirmar: def.rotulo,
+        cancelar:  'Cancelar',
+        perigoso:  true,
+    });
+    if (!ok) return;
+
+    // Fecha o modal de sistema antes de mostrar o loading (evita sobreposição).
+    modal.fechar('modal-sistema');
 
     const stop = loading(`${def.rotulo} o computador…`);
+    // Timeout defensivo: se o sudoers/nginx estiver mal configurado, o
+    // endpoint responde 200 mas a máquina nunca cai — o spinner ficaria
+    // eterno. Após 15s sem queda, libera a tela e avisa.
+    const timeoutId = setTimeout(() => {
+        stop();
+        toast(
+            `Não foi possível ${def.verbo} (sem privilégios de sistema). ` +
+            `Verifique a regra sudoers para www-data.`,
+            'erro', 9000);
+    }, 15000);
     try {
         const r = await fetch('/api/sistema_acao.php', {
             method: 'POST',
@@ -37,8 +57,9 @@ async function executar(acao) {
             throw new Error(j.erro || 'Falha ao acionar comando do sistema');
         }
         toast(def.msg, 'sucesso', 8000);
-        // Mantém o overlay de loading: a máquina vai cair junto.
+        // Mantém o overlay até a máquina cair OU até o timeout disparar.
     } catch (err) {
+        clearTimeout(timeoutId);
         stop();
         toast(err.message || 'Erro inesperado', 'erro', 6000);
     }

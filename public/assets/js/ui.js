@@ -86,3 +86,68 @@ document.addEventListener('click', (e) => {
         e.target.hidden = true;
     }
 });
+
+/**
+ * Substitui o confirm() nativo por um modal estilizado. Resolve com `true`
+ * se o usuário confirmou, `false` em qualquer outra forma de fechar (X,
+ * cancelar, Esc, clique no overlay).
+ *
+ * Uso:
+ *   const ok = await confirmar({ titulo: 'Apagar?', mensagem: '...', perigoso: true });
+ *   if (!ok) return;
+ *
+ * @param {{titulo?:string, mensagem?:string, confirmar?:string, cancelar?:string, perigoso?:boolean}} opts
+ * @returns {Promise<boolean>}
+ */
+export function confirmar(opts = {}) {
+    const el = document.getElementById('modal-confirmar');
+    if (!el) {
+        // Fallback enquanto a página em questão não tem o modal.
+        return Promise.resolve(window.confirm(opts.mensagem || opts.titulo || 'Confirmar?'));
+    }
+    el.querySelector('#cf-titulo').textContent   = opts.titulo   || 'Confirmar';
+    el.querySelector('#cf-mensagem').textContent = opts.mensagem || '';
+    const btnOk     = el.querySelector('#cf-confirmar');
+    const btnCancel = el.querySelector('#cf-cancelar');
+    btnOk.textContent     = opts.confirmar || 'Confirmar';
+    btnCancel.textContent = opts.cancelar  || 'Cancelar';
+    btnOk.className = 'btn-primario grande' + (opts.perigoso ? ' perigoso' : '');
+
+    return new Promise(resolve => {
+        let respondido = false;
+        const finish = (v) => {
+            if (respondido) return;
+            respondido = true;
+            cleanup();
+            el.hidden = true;
+            resolve(v);
+        };
+        const onOk      = () => finish(true);
+        const onCancel  = () => finish(false);
+        const onEsc     = (e) => { if (e.key === 'Escape') finish(false); };
+        // Captura também fechamentos externos (X, overlay) via o handler
+        // global de ui.js que seta hidden=true — observamos a mudança do
+        // atributo e resolvemos como cancelado.
+        const observer = new MutationObserver(() => {
+            if (el.hidden) finish(false);
+        });
+
+        function cleanup() {
+            btnOk.removeEventListener('click', onOk);
+            btnCancel.removeEventListener('click', onCancel);
+            document.removeEventListener('keydown', onEsc, true);
+            observer.disconnect();
+        }
+
+        btnOk.addEventListener('click', onOk);
+        btnCancel.addEventListener('click', onCancel);
+        document.addEventListener('keydown', onEsc, true);
+        observer.observe(el, { attributes: true, attributeFilter: ['hidden'] });
+
+        modal.abrir('modal-confirmar');
+        // Em modal de confirmação, foco no botão de confirmar para Enter
+        // confirmar a ação. modal.abrir foca no input por padrão, mas
+        // este modal não tem input.
+        setTimeout(() => btnOk.focus(), 60);
+    });
+}

@@ -2,6 +2,7 @@
 require __DIR__ . '/../../app/bootstrap.php';
 
 use App\Helpers\Auth;
+use App\Helpers\DbFeedback;
 use App\Helpers\Env;
 use App\Helpers\Response;
 use App\Models\Caixa;
@@ -93,8 +94,15 @@ $resultado = VendaService::finalizar($cabecalho, $itens);
 
 // Se a venda baixou uma comanda (operador bipou o código no caixa), marca a
 // comanda como finalizada. Idempotente — só altera se ainda estiver aberta.
+//
+// Comanda vive no servidor (em v6 cliente-servidor). Sem conexão com o
+// servidor, NÃO conseguimos baixar a comanda — devolvemos a venda já
+// gravada localmente, mas avisamos que a comanda continua em aberto
+// (a próxima sincronização precisa baixar manualmente, ou o servidor
+// precisa voltar antes de tentar de novo).
 $comandaCodigo = trim((string)($dados['comanda_codigo'] ?? ''));
 if ($comandaCodigo !== '' && !empty($resultado['venda_id'])) {
+    DbFeedback::exigirServidorOnline('baixar a comanda ' . $comandaCodigo . ' no caixa');
     $comanda = Comanda::porCodigo($comandaCodigo);
     if ($comanda) {
         Comanda::finalizar((int)$comanda['id'], (int)$resultado['venda_id']);

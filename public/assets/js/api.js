@@ -66,6 +66,10 @@ export const api = {
     configListar:    ()                            => api.get ('/api/config_listar.php'),
     configSalvar:    (dados)                       => api.post('/api/config_salvar.php',       dados),
     configTestar:    (dados)                       => api.post('/api/config_testar.php',       dados || {}),
+    configTestarDb:  (dados)                       => api.post('/api/config_testar_db.php',    dados || {}),
+    dbEstado:        ()                            => api.get ('/api/db_estado.php'),
+    syncOfflineStatus:()                           => api.get ('/api/sync_offline.php'),
+    syncOfflineDrenar:()                           => api.post('/api/sync_offline.php', {}),
 
     // Sincronização (status + reenvio manual de pendentes)
     syncStatus:      ()                => api.get ('/api/sync_status.php'),

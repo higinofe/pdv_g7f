@@ -8,6 +8,13 @@ database/*.db-wal
 logs/
 *.log
 
+# Imagens bootáveis (>2 GB cada — geradas localmente, não versionadas).
+# Distribuir via release do GitHub ou servir pelo nginx do PDV em /deploy/.
+deploy/PDV-instalador*.iso
+deploy/PDV-instalador*.iso.sha256
+deploy/*.img
+deploy/*.img.gz
+
 # Variáveis de ambiente / segredos (use config/.env.example como template)
 config/.env
 .env

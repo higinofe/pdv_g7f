@@ -64,13 +64,13 @@ class Caixa
         $pdo = Database::pdo();
         $stmt = $pdo->prepare(
             'UPDATE sessoes_caixa
-                SET status = ?, fechado_em = datetime("now","localtime"),
+                SET status = ?, fechado_em = ?,
                     valor_fechamento = ?, valor_informado = ?, diferenca = ?,
                     operador_fechamento_id = COALESCE(?, operador_fechamento_id),
                     observacao = COALESCE(?, observacao)
               WHERE id = ?'
         );
-        $stmt->execute(['fechada', $valorCalculado, $valorInformado, $diferenca,
+        $stmt->execute(['fechada', Database::now(), $valorCalculado, $valorInformado, $diferenca,
                         $operadorFechamentoId, $observacao, $sessaoId]);
 
         // Snapshot completo é gerado APÓS o UPDATE, para já vir com os campos
@@ -307,12 +307,12 @@ class Caixa
     {
         $stmt = Database::pdo()->prepare(
             'UPDATE sessoes_caixa
-                SET enviado_erp_em       = datetime("now","localtime"),
+                SET enviado_erp_em        = ?,
                     numero_fechamento_erp = COALESCE(?, numero_fechamento_erp),
-                    ultimo_erro_envio    = NULL
+                    ultimo_erro_envio     = NULL
               WHERE id = ?'
         );
-        $stmt->execute([$numeroErp, $sessaoId]);
+        $stmt->execute([Database::now(), $numeroErp, $sessaoId]);
     }
 
     /** Registra uma falha de envio (contador + último erro). */

@@ -1,0 +1,197 @@
+-- Schema MariaDB/MySQL do PDV (v6+: arquitetura cliente-servidor).
+-- Aplicado no PDV "servidor" (papel PDV_ROLE=servidor) durante a primeira
+-- inicialização do banco. PDVs clientes (PDV_ROLE=cliente) NÃO aplicam
+-- este schema — eles se conectam ao MariaDB do servidor que já está pronto.
+--
+-- Mantém compatibilidade conceitual 1:1 com database/schema.sql (SQLite),
+-- mas adapta tipos e construções:
+--   - REAL              -> DECIMAL(14,4) (preços/valores monetários)
+--   - INTEGER PK AUTOINC-> INT AUTO_INCREMENT
+--   - TEXT              -> VARCHAR(...) para chaves/strings curtas, TEXT/LONGTEXT para JSON
+--   - DEFAULT (datetime('now','localtime')) -> CURRENT_TIMESTAMP
+--   - PRAGMA            -> removido (irrelevante no MySQL)
+--   - UNIQUE … WHERE    -> coluna gerada `pdv_id_aberta` + UNIQUE simples
+--
+-- Charset utf8mb4 + InnoDB em todas as tabelas (transações + FK).
+
+SET NAMES utf8mb4;
+SET sql_mode = 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
+
+-- Operadores que podem fazer login no PDV
+CREATE TABLE IF NOT EXISTS operadores (
+    id           INT AUTO_INCREMENT PRIMARY KEY,
+    usuario      VARCHAR(120) NOT NULL UNIQUE,
+    senha_hash   VARCHAR(255) NOT NULL,
+    nome         VARCHAR(180) NOT NULL,
+    email        VARCHAR(180) DEFAULT NULL,
+    erp_id       INT DEFAULT NULL,
+    perfil       VARCHAR(20)  NOT NULL DEFAULT 'operador',
+    ativo        TINYINT(1)   NOT NULL DEFAULT 1,
+    criado_em    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_operadores_email  (email),
+    INDEX idx_operadores_erp_id (erp_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Cache do catálogo de produtos (recarregado pela "Carga de Produtos")
+CREATE TABLE IF NOT EXISTS produtos (
+    id              INT AUTO_INCREMENT PRIMARY KEY,
+    codigo          VARCHAR(60)  NOT NULL,
+    codigo_barras   VARCHAR(60)  DEFAULT NULL,
+    descricao       VARCHAR(255) NOT NULL,
+    preco           DECIMAL(14,4) NOT NULL DEFAULT 0,
+    unidade         VARCHAR(10)  DEFAULT 'UN',
+    estoque         DECIMAL(14,4) DEFAULT 0,
+    ncm             VARCHAR(20)  DEFAULT NULL,
+    categoria       VARCHAR(80)  DEFAULT NULL,
+    erp_id          INT DEFAULT NULL,
+    atualizado_em   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_produtos_codigo        (codigo),
+    INDEX idx_produtos_codigo_barras (codigo_barras),
+    INDEX idx_produtos_descricao     (descricao),
+    INDEX idx_produtos_erp_id        (erp_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Sessões de caixa: cada abertura gera uma linha; só pode haver UMA "aberta" por PDV
+-- (garantido via coluna gerada `pdv_id_aberta` — substitui UNIQUE WHERE do SQLite).
+CREATE TABLE IF NOT EXISTS sessoes_caixa (
+    id                    INT AUTO_INCREMENT PRIMARY KEY,
+    pdv_id                VARCHAR(64) NOT NULL,
+    operador_id           INT NOT NULL,
+    operador_fechamento_id INT DEFAULT NULL,
+    valor_abertura        DECIMAL(14,2) NOT NULL DEFAULT 0,
+    valor_fechamento      DECIMAL(14,2) DEFAULT NULL,
+    valor_informado       DECIMAL(14,2) DEFAULT NULL,
+    diferenca             DECIMAL(14,2) DEFAULT NULL,
+    observacao            TEXT DEFAULT NULL,
+    aberto_em             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    fechado_em            DATETIME DEFAULT NULL,
+    status                VARCHAR(20) NOT NULL DEFAULT 'aberta',
+    -- Snapshot JSON do fechamento (gerado por Caixa::snapshotFechamento)
+    dados_fechamento      LONGTEXT DEFAULT NULL,
+    enviado_erp_em        DATETIME DEFAULT NULL,
+    numero_fechamento_erp VARCHAR(60) DEFAULT NULL,
+    tentativas_envio      INT NOT NULL DEFAULT 0,
+    ultimo_erro_envio     TEXT DEFAULT NULL,
+    -- Coluna gerada: vale `pdv_id` quando aberta, NULL caso contrário.
+    -- O UNIQUE abaixo equivale ao "UNIQUE INDEX … WHERE status='aberta'" do SQLite.
+    pdv_id_aberta         VARCHAR(64) GENERATED ALWAYS AS
+        (CASE WHEN status = 'aberta' THEN pdv_id ELSE NULL END) VIRTUAL,
+    UNIQUE KEY uniq_sessao_aberta_por_pdv (pdv_id_aberta),
+    INDEX idx_sessoes_status (pdv_id, status),
+    FOREIGN KEY (operador_id)            REFERENCES operadores(id),
+    FOREIGN KEY (operador_fechamento_id) REFERENCES operadores(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Configurações persistentes (chave/valor)
+CREATE TABLE IF NOT EXISTS configuracoes (
+    chave         VARCHAR(120) PRIMARY KEY,
+    valor         LONGTEXT NOT NULL,
+    atualizado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Movimentos manuais (sangria / reforço)
+CREATE TABLE IF NOT EXISTS movimentos_caixa (
+    id           INT AUTO_INCREMENT PRIMARY KEY,
+    sessao_id    INT NOT NULL,
+    operador_id  INT NOT NULL,
+    tipo         VARCHAR(20) NOT NULL,
+    valor        DECIMAL(14,2) NOT NULL,
+    motivo       TEXT DEFAULT NULL,
+    criado_em    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_mov_sessao (sessao_id),
+    FOREIGN KEY (sessao_id)   REFERENCES sessoes_caixa(id) ON DELETE CASCADE,
+    FOREIGN KEY (operador_id) REFERENCES operadores(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Vendas finalizadas (cabeçalho)
+CREATE TABLE IF NOT EXISTS vendas (
+    id                 INT AUTO_INCREMENT PRIMARY KEY,
+    operador_id        INT DEFAULT NULL,
+    pdv_id             VARCHAR(64) DEFAULT NULL,
+    sessao_id          INT DEFAULT NULL,
+    numero_pedido_erp  VARCHAR(60) DEFAULT NULL,
+    forma_pagamento    VARCHAR(20) DEFAULT NULL,
+    valor_total        DECIMAL(14,2) NOT NULL DEFAULT 0,
+    valor_desconto     DECIMAL(14,2) NOT NULL DEFAULT 0,
+    valor_recebido     DECIMAL(14,2) DEFAULT NULL,
+    valor_troco        DECIMAL(14,2) DEFAULT NULL,
+    status             VARCHAR(30) NOT NULL DEFAULT 'pendente',
+    criado_em          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    atualizado_em      DATETIME DEFAULT NULL,
+    INDEX idx_vendas_status    (status),
+    INDEX idx_vendas_criado_em (criado_em),
+    INDEX idx_vendas_sessao    (sessao_id),
+    FOREIGN KEY (operador_id) REFERENCES operadores(id),
+    FOREIGN KEY (sessao_id)   REFERENCES sessoes_caixa(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Itens de cada venda
+CREATE TABLE IF NOT EXISTS venda_itens (
+    id              INT AUTO_INCREMENT PRIMARY KEY,
+    venda_id        INT NOT NULL,
+    produto_codigo  VARCHAR(60) NOT NULL,
+    produto_erp_id  INT DEFAULT NULL,
+    descricao       VARCHAR(255) NOT NULL,
+    quantidade      DECIMAL(14,4) NOT NULL DEFAULT 1,
+    preco_unitario  DECIMAL(14,4) NOT NULL DEFAULT 0,
+    desconto        DECIMAL(14,2) NOT NULL DEFAULT 0,
+    subtotal        DECIMAL(14,2) NOT NULL DEFAULT 0,
+    INDEX idx_venda_itens_venda (venda_id),
+    FOREIGN KEY (venda_id) REFERENCES vendas(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Pagamentos de cada venda
+CREATE TABLE IF NOT EXISTS venda_pagamentos (
+    id        INT AUTO_INCREMENT PRIMARY KEY,
+    venda_id  INT NOT NULL,
+    forma     VARCHAR(20) NOT NULL,
+    valor     DECIMAL(14,2) NOT NULL,
+    ordem     INT NOT NULL DEFAULT 0,
+    INDEX idx_venda_pagamentos_venda (venda_id),
+    INDEX idx_venda_pagamentos_forma (forma),
+    FOREIGN KEY (venda_id) REFERENCES vendas(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Comandas: pedido em aberto, baixado em qualquer caixa
+CREATE TABLE IF NOT EXISTS comandas (
+    id              INT AUTO_INCREMENT PRIMARY KEY,
+    codigo          VARCHAR(60) NOT NULL UNIQUE,
+    erp_id          INT DEFAULT NULL,
+    descricao       VARCHAR(180) DEFAULT NULL,
+    status          VARCHAR(20) NOT NULL DEFAULT 'aberta',
+    pdv_origem      VARCHAR(64) DEFAULT NULL,
+    venda_id        INT DEFAULT NULL,
+    sincronizado_em DATETIME DEFAULT NULL,
+    criado_em       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    atualizado_em   DATETIME DEFAULT NULL,
+    INDEX idx_comandas_status (status),
+    INDEX idx_comandas_codigo (codigo),
+    FOREIGN KEY (venda_id) REFERENCES vendas(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Itens lançados em cada comanda. Inclui `pdv_origem` pra rastrear qual
+-- terminal lançou cada item (cenário 2 PDVs + 3 comandas — saber de onde
+-- veio o item facilita debug se um item duplicar ou faltar).
+CREATE TABLE IF NOT EXISTS comanda_itens (
+    id              INT AUTO_INCREMENT PRIMARY KEY,
+    comanda_id      INT NOT NULL,
+    produto_codigo  VARCHAR(60) NOT NULL,
+    produto_erp_id  INT DEFAULT NULL,
+    descricao       VARCHAR(255) NOT NULL,
+    quantidade      DECIMAL(14,4) NOT NULL DEFAULT 1,
+    preco_unitario  DECIMAL(14,4) NOT NULL DEFAULT 0,
+    subtotal        DECIMAL(14,2) NOT NULL DEFAULT 0,
+    pdv_origem      VARCHAR(64) DEFAULT NULL,
+    criado_em       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_comanda_itens_comanda (comanda_id),
+    FOREIGN KEY (comanda_id) REFERENCES comandas(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Log simples
+CREATE TABLE IF NOT EXISTS logs (
+    id         INT AUTO_INCREMENT PRIMARY KEY,
+    nivel      VARCHAR(20) NOT NULL,
+    mensagem   TEXT NOT NULL,
+    contexto   LONGTEXT DEFAULT NULL,
+    criado_em  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

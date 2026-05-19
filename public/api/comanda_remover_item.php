@@ -1,10 +1,13 @@
 <?php
 require __DIR__ . '/../../app/bootstrap.php';
 
+use App\Helpers\DbFeedback;
 use App\Helpers\Env;
 use App\Helpers\Response;
 use App\Models\Caixa;
 use App\Models\Comanda;
+
+DbFeedback::exigirServidorOnline('remover item da comanda');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     Response::erro('Método não permitido', 405);

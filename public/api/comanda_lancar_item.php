@@ -1,11 +1,17 @@
 <?php
 require __DIR__ . '/../../app/bootstrap.php';
 
+use App\Helpers\DbFeedback;
 use App\Helpers\Env;
 use App\Helpers\Response;
 use App\Models\Caixa;
 use App\Models\Comanda;
 use App\Models\Produto;
+
+// Lançamento de item afeta a comanda compartilhada — exige servidor.
+// Sem isso, o terminal gravaria em SQLite local e o caixa de outro PDV
+// nunca veria o item (exato cenário que motivou a v6).
+DbFeedback::exigirServidorOnline('lançar item na comanda');
 
 // Endpoint do "terminal de comanda" — sem login, mas só funciona com o caixa
 // do PDV fechado (regra do briefing: a tela de comanda só existe quando o caixa

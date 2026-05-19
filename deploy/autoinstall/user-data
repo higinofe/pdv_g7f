@@ -1,0 +1,88 @@
+#cloud-config
+# Ubuntu 22.04 Autoinstall — instala APENAS a base. O PDV (nginx + PHP +
+# Chromium kiosk) é instalado depois pelo systemd pdv-setup.service no
+# primeiro boot. Estratégia mais robusta: se algo quebrar no install do
+# PDV, a base Ubuntu já está pronta e dá pra acessar via SSH pra debugar.
+
+autoinstall:
+  version: 1
+
+  # Apenas REDE e IDENTIDADE são interativos. Assim cada PDV pode ter um
+  # IP (estático ou DHCP) e um hostname diferentes na mesma rede, sem
+  # precisar gerar uma ISO específica por máquina. O resto continua
+  # totalmente automático (sem perguntar teclado/idioma/disco).
+  interactive-sections:
+    - network
+    - identity
+
+  # Não atualizar o instalador (mais rápido, sem prompt de confirmação).
+  refresh-installer:
+    update: no
+
+  locale: pt_BR.UTF-8
+
+  # IMPORTANTE: subiquity 22.04 NÃO reconhece "abnt2" como variant para
+  # layout "br" (erro de install.unknown.crash). Layout `br` sozinho já
+  # mapeia pra ABNT2 fisicamente — variant em branco é o jeito certo.
+  keyboard:
+    layout: br
+    variant: ""
+
+  # DHCP em qualquer interface ethernet.
+  network:
+    version: 2
+    ethernets:
+      any:
+        match:
+          name: "en*"
+        dhcp4: true
+        dhcp6: false
+
+  # Usuário de manutenção (não é o kiosk — o kiosk é criado pelo install.sh).
+  # Hash abaixo é da senha 'manutencao'. TROQUE em produção com:
+  #   mkpasswd -m sha-512 'sua-senha-forte'
+  identity:
+    hostname: pdv
+    realname: PDV Manutencao
+    username: manutencao
+    password: "$6$rounds=4096$xnT0DCQRG2QHfvLn$M4mO0eyKkBzLPpwxh1RtkM5e8ChvuyOuxn0gvtNzIvWXk5GxnYTUM2KhQu0KqW2gK/RTLLOM9HF6mvbiHFOM/."
+
+  # SSH ATIVO — pra você conseguir entrar depois do install e debugar caso
+  # o pdv-setup.service falhe. Sem isso, fica preso ao console.
+  ssh:
+    install-server: true
+    allow-pw: true
+
+  # Particionamento totalmente automático — ext4 simples, sem LVM/encryption.
+  storage:
+    layout:
+      name: direct
+
+  timezone: America/Sao_Paulo
+
+  # Só o essencial — o resto é instalado depois pelo pdv-setup.service.
+  # `git` entra aqui pra ficar pronto pro fluxo: ssh → cd /var/www/pdv → git pull
+  packages:
+    - curl
+    - ca-certificates
+    - sudo
+    - rsync
+    - openssh-server
+    - git
+
+  # 1) Copia o projeto pra dentro do target
+  # 2) Copia o systemd unit do PDV
+  # 3) Habilita esse unit pra rodar no próximo boot
+  # Quando a VM reiniciar, o pdv-setup.service vai rodar install.sh e
+  # depois fazer outro reboot pra subir já no modo kiosk.
+  late-commands:
+    - "mkdir -p /target/var/www"
+    - "cp -r /cdrom/pdv /target/var/www/pdv"
+    - "cp /target/var/www/pdv/deploy/pdv-setup.service /target/etc/systemd/system/pdv-setup.service"
+    - "curtin in-target --target=/target -- systemctl enable pdv-setup.service"
+
+  # Reboot direto após o install — o pdv-setup.service vai rodar no boot.
+  shutdown: reboot
+
+  early-commands:
+    - echo "==== PDV autoinstall iniciando (instala so base; PDV vem no 1o boot) ===="

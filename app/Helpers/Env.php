@@ -58,7 +58,9 @@ class Env
     {
         self::load();
         try {
-            $pdo  = \App\Helpers\Database::pdo();
+            // Sempre do SQLite local — configs (PDV_ID, IP do servidor, etc.)
+            // são por equipamento, não compartilhadas no MariaDB do servidor.
+            $pdo  = \App\Helpers\Database::pdoLocal();
             $stmt = $pdo->query("SELECT chave, valor FROM configuracoes WHERE chave LIKE 'env.%'");
             foreach ($stmt->fetchAll() as $row) {
                 $chave = substr($row['chave'], 4); // remove 'env.'
@@ -82,7 +84,7 @@ class Env
     /** Remove o override do banco (volta a valer o .env). */
     public static function limparOverride(string $chave): void
     {
-        $pdo = \App\Helpers\Database::pdo();
+        $pdo = \App\Helpers\Database::pdoLocal();
         $pdo->prepare('DELETE FROM configuracoes WHERE chave = ?')
             ->execute(['env.' . $chave]);
         // recarrega valor do .env em memória

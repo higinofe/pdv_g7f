@@ -150,6 +150,13 @@ $jsVer  = max(
                 <strong><?= htmlspecialchars($operador['nome'] ?? '') ?></strong>
                 <span class="op-perfil"><?= htmlspecialchars($operador['perfil'] ?? '') ?></span>
                 <span class="status-caixa aberto" title="Aberto em <?= htmlspecialchars($sessaoCaixa['aberto_em']) ?>">Caixa aberto</span>
+                <!-- v6 — banner persistente quando o PDV cliente perdeu a conexão
+                     com o PDV servidor. Atualizado por atualizarEstadoBanco(). -->
+                <button type="button" class="db-banner" id="db-banner" hidden
+                        title="Clique para abrir configurações do banco compartilhado">
+                    <span class="db-banner-icone">⚠</span>
+                    <span class="db-banner-texto">PDV servidor offline</span>
+                </button>
             </div>
             <div class="direita">
                 <button class="sync-status" id="sync-status" type="button"
@@ -403,14 +410,14 @@ $jsVer  = max(
                         </div>
                     </div>
 
-                    <p class="hint">Para pagamento misto, vá adicionando cada forma. <kbd>D</kbd>/<kbd>C</kbd>/<kbd>B</kbd>/<kbd>P</kbd>/<kbd>O</kbd> seleciona rapidamente.</p>
+                    <p class="hint">Para pagamento misto, adicione uma forma por vez. <kbd>Ctrl</kbd>+<kbd>D/B/C/P/O</kbd> seleciona rapidamente.</p>
 
                     <div class="formas">
-                        <button class="forma" data-forma="dinheiro">💵 Dinheiro</button>
-                        <button class="forma" data-forma="debito">💳 Débito</button>
-                        <button class="forma" data-forma="credito">💳 Crédito</button>
-                        <button class="forma" data-forma="pix">📱 PIX</button>
-                        <button class="forma" data-forma="outros">⋯ Outros</button>
+                        <button class="forma" data-forma="dinheiro">💵 Dinheiro <span class="kbd-inline">Ctrl+D</span></button>
+                        <button class="forma" data-forma="debito">💳 Débito <span class="kbd-inline">Ctrl+B</span></button>
+                        <button class="forma" data-forma="credito">💳 Crédito <span class="kbd-inline">Ctrl+C</span></button>
+                        <button class="forma" data-forma="pix">📱 PIX <span class="kbd-inline">Ctrl+P</span></button>
+                        <button class="forma" data-forma="outros">⋯ Outros <span class="kbd-inline">Ctrl+O</span></button>
                     </div>
 
                     <div class="pag-entrada" id="pag-entrada" hidden>
@@ -508,6 +515,49 @@ $jsVer  = max(
                     <label>PDV_NOME <small>(usado como ?pdv= nos endpoints)</small>
                         <input type="text" id="cfg-PDV_NOME" autocomplete="off" data-lpignore="true">
                     </label>
+
+                    <h3>Banco compartilhado (v6)
+                        <small id="cfg-db-estado" class="db-estado"></small>
+                    </h3>
+                    <p class="hint">
+                        Define se este PDV usa banco local (modo isolado), <strong>serve</strong>
+                        o banco para outros PDVs na rede ou <strong>consome</strong> o banco de outro
+                        PDV (servidor). Quando 2 PDVs + comandas precisam enxergar a mesma comanda
+                        no caixa, escolha um como servidor e os demais como cliente.
+                    </p>
+                    <label>Papel deste PDV
+                        <select id="cfg-PDV_ROLE" autocomplete="off">
+                            <option value="standalone">Banco local (isolado, padrão)</option>
+                            <option value="servidor">Servidor — serve banco para outros PDVs</option>
+                            <option value="cliente">Cliente — usa banco de outro PDV (servidor)</option>
+                        </select>
+                    </label>
+                    <div id="cfg-servidor-bloco" hidden>
+                        <label>IP/host do PDV servidor <small>(ex.: 192.168.0.50)</small>
+                            <input type="text" id="cfg-PDV_SERVIDOR_HOST" autocomplete="off" data-lpignore="true" placeholder="192.168.0.50">
+                        </label>
+                        <div class="row" style="gap:10px;">
+                            <label style="flex:1">Porta
+                                <input type="number" id="cfg-PDV_SERVIDOR_PORTA" min="1" step="1" placeholder="3306" autocomplete="off">
+                            </label>
+                            <label style="flex:1">Timeout (s)
+                                <input type="number" id="cfg-PDV_SERVIDOR_TIMEOUT" min="1" step="1" placeholder="5" autocomplete="off">
+                            </label>
+                        </div>
+                        <label>Nome do banco <small>(default: pdv)</small>
+                            <input type="text" id="cfg-PDV_SERVIDOR_BANCO" autocomplete="off" data-lpignore="true" placeholder="pdv">
+                        </label>
+                        <label>Usuário
+                            <input type="text" id="cfg-PDV_SERVIDOR_USUARIO" autocomplete="off" data-lpignore="true" placeholder="pdv">
+                        </label>
+                        <label>Senha <small>(em branco mantém a atual)</small>
+                            <input type="text" id="cfg-PDV_SERVIDOR_SENHA" autocomplete="off" data-lpignore="true" placeholder="cole a senha nova se quiser trocar">
+                        </label>
+                        <div class="row" style="margin-top:6px; gap:10px;">
+                            <button type="button" class="btn-secundario" id="cfg-testar-db">Testar banco</button>
+                            <span id="cfg-db-msg" class="db-mensagem"></span>
+                        </div>
+                    </div>
                     <h3>Tempos</h3>
                     <label>HTTP_TIMEOUT <small>(segundos)</small>
                         <input type="number" id="cfg-HTTP_TIMEOUT" min="1" step="1" autocomplete="off">
@@ -531,6 +581,26 @@ $jsVer  = max(
                     </div>
                     <p class="msg" id="cfg-msg"></p>
                 </form>
+
+                <!-- Sincronização sequencial: usada principalmente na primeira
+                     configuração do PDV. Cada botão chama um endpoint e só
+                     libera o próximo após sucesso. -->
+                <h3 style="margin-top:18px">Sincronizar agora</h3>
+                <p class="hint">Após salvar e testar a conexão, sincronize na ordem: operadores → produtos → comandas.</p>
+                <div class="sync-passos">
+                    <div class="sync-passo">
+                        <button type="button" class="btn-secundario" id="sync-operadores">1. Sincronizar operadores</button>
+                        <span class="sync-status" id="sync-operadores-status"></span>
+                    </div>
+                    <div class="sync-passo">
+                        <button type="button" class="btn-secundario" id="sync-produtos" disabled>2. Sincronizar produtos</button>
+                        <span class="sync-status" id="sync-produtos-status"></span>
+                    </div>
+                    <div class="sync-passo">
+                        <button type="button" class="btn-secundario" id="sync-comandas" disabled>3. Sincronizar comandas</button>
+                        <span class="sync-status" id="sync-comandas-status"></span>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
@@ -555,6 +625,21 @@ $jsVer  = max(
                     </button>
                 </div>
                 <p class="hint">Atalho: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd></p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal genérico de confirmação. Substitui o confirm() nativo do
+         navegador. Populado dinamicamente pelo helper ui.confirmar(). -->
+    <div class="modal" id="modal-confirmar" hidden>
+        <div class="modal-card glass confirmar">
+            <header><h2 id="cf-titulo">Confirmar</h2><button class="btn-fechar" data-fechar>×</button></header>
+            <div class="modal-body">
+                <p class="cf-mensagem" id="cf-mensagem"></p>
+                <div class="cf-acoes">
+                    <button type="button" class="btn-secundario grande" id="cf-cancelar">Cancelar</button>
+                    <button type="button" class="btn-primario grande" id="cf-confirmar">Confirmar</button>
+                </div>
             </div>
         </div>
     </div>

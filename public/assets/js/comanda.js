@@ -5,7 +5,7 @@
 //   3. "Finalizar" só sai do terminal — a comanda permanece aberta no banco
 //      até ser baixada por um caixa (ver venda_finalizar.php).
 
-import { fmt, toast, loading } from './ui.js';
+import { fmt, toast, loading, confirmar } from './ui.js';
 import { instalarSistema } from './sistema.js';
 
 instalarSistema();
@@ -14,8 +14,15 @@ const body         = document.body;
 const pdvId        = body.dataset.pdvId   || '001';
 const pdvNome      = body.dataset.pdvNome || 'PDV';
 
-const telaBip      = document.getElementById('tela-bip');
-const telaItens    = document.getElementById('tela-itens');
+// Layout unificado: uma seção só. As linhas (produto, grid, rodapé) ficam
+// hidden até a comanda ser biped. O badge ao lado do input de comanda
+// aparece com o código vigente — sem trocar de tela.
+const linhaProduto = document.getElementById('tela-itens');         // .comanda-linha-produto
+const gridWrap     = document.getElementById('grid-wrap');
+const rodape       = document.getElementById('rodape');
+const badge        = document.getElementById('comanda-badge');
+const btnTrocar    = document.getElementById('btn-trocar');
+const bipHint      = document.getElementById('bip-hint');
 const inpBipComanda= document.getElementById('bip-comanda');
 const inpBipErro   = document.getElementById('bip-erro');
 const inpBipProduto= document.getElementById('bip-produto');
@@ -134,15 +141,20 @@ inpBipComanda?.addEventListener('keydown', async (e) => {
     } finally { stop(); }
 });
 
-// ---------- Estado 2: lançar itens ----------
+// ---------- Comanda biped: revela linhas de produto/grid/rodapé ----------
 function abrirComanda(comanda, itens, total) {
     comandaAtual = comanda;
     itensAtuais  = itens || [];
     elCodigo.textContent    = comanda.codigo;
     elDescricao.textContent = comanda.descricao ? ' — ' + comanda.descricao : '';
     renderItens(total);
-    telaBip.hidden = true;
-    telaItens.hidden = false;
+    // Mostra badge ao lado do input da comanda, e revela as linhas abaixo.
+    badge.hidden        = false;
+    btnTrocar.hidden    = false;
+    bipHint.hidden      = true;
+    linhaProduto.hidden = false;
+    gridWrap.hidden     = false;
+    rodape.hidden       = false;
     inpBipProduto.value = '';
     inpBipQtd.value = 1;
     setTimeout(() => inpBipProduto.focus(), 50);
@@ -151,22 +163,34 @@ function abrirComanda(comanda, itens, total) {
 function fecharComanda() {
     comandaAtual = null;
     itensAtuais  = [];
-    telaItens.hidden = true;
-    telaBip.hidden = false;
+    badge.hidden        = true;
+    btnTrocar.hidden    = true;
+    bipHint.hidden      = false;
+    linhaProduto.hidden = true;
+    gridWrap.hidden     = true;
+    rodape.hidden       = true;
     focarBipComanda();
 }
 
 document.getElementById('btn-trocar')?.addEventListener('click', fecharComanda);
 
 document.getElementById('btn-finalizar')?.addEventListener('click', finalizar);
-function finalizar() {
+async function finalizar() {
     if (!comandaAtual) return;
     if (itensAtuais.length === 0) {
-        if (!confirm('Nenhum item lançado. Voltar para a tela inicial?')) return;
+        const ok = await confirmar({
+            titulo:    'Voltar à tela inicial?',
+            mensagem:  'Nenhum item foi lançado nesta comanda.',
+            confirmar: 'Voltar',
+        });
+        if (!ok) return;
     } else {
-        const msg = `Encerrar lançamento da comanda ${comandaAtual.codigo}?\n` +
-                    `Os ${itensAtuais.length} item(ns) ficam salvos — o cliente paga no caixa.`;
-        if (!confirm(msg)) return;
+        const ok = await confirmar({
+            titulo:    `Encerrar lançamento da comanda ${comandaAtual.codigo}?`,
+            mensagem:  `Os ${itensAtuais.length} item(ns) ficam salvos — o cliente paga no caixa.`,
+            confirmar: 'Encerrar',
+        });
+        if (!ok) return;
     }
     fecharComanda();
 }
@@ -214,7 +238,13 @@ function renderItens(totalServidor) {
     elGrid.querySelectorAll('button[data-acao="remover"]').forEach(btn => {
         btn.addEventListener('click', async () => {
             const id = Number(btn.closest('tr').dataset.id);
-            if (!confirm('Remover este item?')) return;
+            const ok = await confirmar({
+                titulo:    'Remover este item?',
+                mensagem:  'O item será apagado da comanda.',
+                confirmar: 'Remover',
+                perigoso:  true,
+            });
+            if (!ok) return;
             const stop = loading('Removendo…');
             try {
                 const r = await api.removerItem(comandaAtual.codigo, id);
@@ -239,7 +269,21 @@ function escapar(s) {
 }
 
 // ---------- Atalhos globais ----------
+// Conjunto de atalhos do Chrome que escapam do kiosk se a gente não
+// interceptar: H=histórico, J=downloads, T=nova aba, N=nova janela,
+// W=fechar aba, S=salvar, U=ver fonte, L=barra de endereço, R=reload,
+// D=bookmark, F=find, O=abrir arquivo.
+const CTRL_BLOQUEAR = new Set(['h','j','t','n','w','s','u','l','r','d','f','o']);
+
 document.addEventListener('keydown', (e) => {
+    // Bloqueia Ctrl+letras do Chrome que poderiam tirar o operador do
+    // terminal de comanda. Os atalhos que NÓS usamos (Ctrl+Shift+P do
+    // sistema.js) têm Shift e passam batido.
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && CTRL_BLOQUEAR.has(e.key.toLowerCase())) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+    }
     if (e.key === 'Escape') {
         // Esc: trocar comanda; se já estiver na tela de bip, volta pro index
         if (comandaAtual) fecharComanda();
@@ -258,7 +302,7 @@ document.addEventListener('keydown', (e) => {
         sincronizar();
         return;
     }
-});
+}, true); // fase de captura — passa à frente de qualquer handler de input
 
 // Inicializa focado no campo da comanda
 focarBipComanda();

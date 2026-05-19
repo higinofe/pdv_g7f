@@ -176,12 +176,13 @@ class Venda
             "UPDATE vendas
              SET status = :status,
                  numero_pedido_erp = COALESCE(:num, numero_pedido_erp),
-                 atualizado_em = datetime('now','localtime')
+                 atualizado_em = :now
              WHERE id = :id"
         );
         $stmt->execute([
             ':status' => $status,
             ':num'    => $numeroPedidoErp,
+            ':now'    => Database::now(),
             ':id'     => $id,
         ]);
     }

@@ -1,0 +1,33 @@
+[Unit]
+# Service que roda o install.sh do PDV no PRIMEIRO BOOT depois do autoinstall.
+# Estratégia: o autoinstall do subiquity só monta a base Ubuntu Server (rápido,
+# sem dependência de internet pesada). Quando o PDV reinicia pela primeira vez,
+# este service termina o trabalho: instala nginx/PHP/Chromium, monta kiosk, etc.
+#
+# Vantagens vs rodar tudo em late-commands:
+#   - Se quebrar, o Ubuntu boota normalmente → SSH disponível pra debugar
+#     (journalctl -u pdv-setup, systemctl status pdv-setup).
+#   - O instalador finaliza rapidinho, não pendura no install grande.
+#   - Idempotente: ConditionPathExists garante que só roda uma vez.
+
+Description=PDV first-boot setup (instala nginx, PHP, Chromium kiosk)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/var/lib/pdv-setup.done
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Roda o install.sh, cria o marker no sucesso, ou guarda o erro pra debug.
+ExecStart=/bin/bash -c '\
+    set -e ; \
+    /bin/bash /var/www/pdv/deploy/install.sh /var/www/pdv 2>&1 | tee /var/log/pdv-setup.log ; \
+    touch /var/lib/pdv-setup.done ; \
+    systemctl reboot \
+'
+StandardOutput=journal+console
+StandardError=journal+console
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target

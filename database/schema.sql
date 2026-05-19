@@ -157,9 +157,9 @@ CREATE TABLE IF NOT EXISTS comandas (
     codigo          TEXT NOT NULL UNIQUE,    -- código que será bipado (ex.: C001, número da mesa, etc.)
     erp_id          INTEGER,                 -- id remoto, se vier do ERP
     descricao       TEXT,                    -- ex.: "Mesa 01", "Cliente João"
-    status          TEXT NOT NULL DEFAULT 'aberta', -- aberta | finalizada
+    status          TEXT NOT NULL DEFAULT 'aberta', -- 'aberta' (sempre — comanda é reutilizável; ao baixar no caixa os itens são apagados mas o status permanece)
     pdv_origem      TEXT,                    -- PDV que lançou (terminal de comanda)
-    venda_id        INTEGER,                 -- venda que baixou a comanda (após finalizar no caixa)
+    venda_id        INTEGER,                 -- última venda que baixou esta comanda (sobrescrito a cada reuso)
     sincronizado_em TEXT,                    -- última sync com ERP
     criado_em       TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     atualizado_em   TEXT,

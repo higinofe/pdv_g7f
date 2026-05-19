@@ -347,6 +347,21 @@ input.campo-display, output.campo-display {
     font-size: clamp(13px, 0.9vw + 7px, 22px);
     min-height: clamp(40px, 5vh, 60px);
 }
+/* Modo "só comanda" — input fica amarelo para indicar que o próximo
+   Enter só bipa comanda, sem fallback de produto. Ativado/desativado
+   por Ctrl+H (ou Esc dentro do input). */
+.campo-display.modo-comanda {
+    background: var(--amarelo);
+    border-color: #d9ae00;
+    color: #5a4500;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+.campo-display.modo-comanda::placeholder {
+    color: #7a5e00;
+    opacity: 1;
+    font-weight: 600;
+}
 
 /* Equação: qtd × preço = valor */
 .equacao {
@@ -608,6 +623,11 @@ input.campo-display, output.campo-display {
 .resumo strong { display: block; font-size: clamp(22px, 1.6vw + 10px, 36px); margin-top: 2px; font-variant-numeric: tabular-nums; }
 .formas { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
 .forma {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
     padding: clamp(10px, 1vh, 18px) clamp(4px, 0.4vw, 10px);
     font-size: var(--fs-pequena);
     font-weight: 600;
@@ -618,6 +638,7 @@ input.campo-display, output.campo-display {
 }
 .forma:hover { background: var(--azul); }
 .forma.selecionada { background: var(--amarelo); border-color: var(--azul-borda); }
+.forma .kbd-inline { font-size: clamp(9px, 0.25vw + 7px, 11px); }
 .dinheiro { display: flex; flex-direction: column; gap: 8px; }
 .dinheiro .troco {
     background: var(--azul);
@@ -1012,44 +1033,67 @@ kbd {
     flex-direction: column;
 }
 
-/* ---- Estado 1: bipar comanda ---- */
-.comanda-bip {
+/* ---- Layout unificado do terminal de comanda ----
+   Uma única tela com 4 "linhas" empilhadas em CSS grid alinhadas ao topo:
+     1. comanda-topo   → label "Bipe a comanda" + input + badge + Trocar
+     2. linha-produto  → label "Bipe o produto" + input largo + Qtde
+     3. grid-wrap      → tabela de itens (1fr, ocupa o resto da altura)
+     4. rodape         → total + Finalizar
+   As linhas 2/3/4 ficam hidden até uma comanda ser biped. Sem "estado 1
+   centralizado" — tudo sobe pro topo para minimizar espaço em branco. */
+.comanda-tela {
     flex: 1;
-    display: flex; flex-direction: column;
-    justify-content: center; align-items: center;
-    text-align: center;
-    padding: 24px;
-    gap: 18px;
+    display: grid;
+    grid-template-rows: auto auto auto 1fr auto;
+    gap: clamp(6px, 0.8vh, 10px);
+    padding: clamp(8px, 1vh, 14px) clamp(10px, 1.2vw, 18px);
+    align-content: start;
+    min-height: 0;
 }
-.comanda-bip h1 {
-    font-size: var(--fs-grande);
-    font-weight: 800;
-    letter-spacing: 2px;
+
+/* Linha 1: input da comanda + badge da comanda biped + Trocar */
+.comanda-topo {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.comanda-bip-label {
+    font-size: var(--fs-base);
+    font-weight: 700;
+    letter-spacing: 1px;
     text-transform: uppercase;
+    color: #2c3e50;
 }
-.comanda-bip .hint {
-    font-size: var(--fs-titulo);
+.comanda-hint {
+    font-size: var(--fs-pequena);
     color: #555;
-    max-width: 640px;
+    margin: 0;
 }
-.comanda-bip .hint kbd {
+.comanda-hint kbd {
     background: #fff;
     border: 1px solid var(--borda);
-    padding: 2px 8px;
+    padding: 1px 6px;
     border-radius: 3px;
     font-family: inherit;
 }
+.msg-erro {
+    color: var(--perigo);
+    font-size: var(--fs-base);
+    font-weight: 600;
+    min-height: 0;
+    margin: 0;
+}
+.msg-erro:empty { display: none; }
+
 .bip-input {
-    width: min(560px, 90vw);
-    height: clamp(64px, 9vh, 96px);
     background: var(--azul);
     border: 2px solid var(--azul-borda);
     border-radius: 6px;
-    padding: 0 clamp(14px, 1.4vw, 24px);
-    font-size: var(--fs-grande);
+    padding: 0 14px;
+    font-size: var(--fs-titulo);
     font-weight: 700;
-    text-align: center;
-    letter-spacing: 4px;
+    letter-spacing: 2px;
     text-transform: uppercase;
     outline: none;
 }
@@ -1057,52 +1101,96 @@ kbd {
     border-color: var(--azul-foco);
     box-shadow: 0 0 0 4px rgba(111,139,175,0.25);
 }
-.comanda-bip .msg-erro {
-    color: var(--perigo);
-    font-size: var(--fs-titulo);
-    font-weight: 600;
-    min-height: 28px;
+/* Input da comanda — compacto, fica inline com o label e o badge */
+.bip-input-compacto {
+    width: min(280px, 60vw);
+    height: clamp(44px, 5.5vh, 54px);
+    text-align: center;
 }
-.comanda-bip-rodape { margin-top: 12px; }
+/* Input do produto — alongado, ocupa toda a largura disponível */
+.bip-input-produto {
+    width: 100%;
+    height: clamp(48px, 6vh, 60px);
+    text-align: left;
+    letter-spacing: 1px;
+}
 
-/* ---- Estado 2: lançar itens ---- */
-.comanda-aberta {
-    flex: 1;
+/* Linha 2: produto + qtde */
+.comanda-linha-produto {
     display: grid;
-    grid-template-rows: auto auto 1fr auto;
-    gap: clamp(8px, 1vh, 14px);
-    padding: clamp(10px, 1.2vh, 18px) clamp(12px, 1.4vw, 22px);
-    min-height: 0;
+    grid-template-columns: auto 1fr 120px;
+    gap: 12px;
+    align-items: center;
 }
-.comanda-cabecalho {
-    display: flex; align-items: center; justify-content: space-between;
+.comanda-linha-produto > label[for="bip-produto"] {
+    font-size: var(--fs-base);
+    font-weight: 700;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: #2c3e50;
+}
+.comanda-qtd {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.comanda-qtd label {
+    font-size: var(--fs-pequena);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    margin: 0;
+}
+.comanda-qtd input {
+    width: 100%;
+    height: clamp(48px, 6vh, 60px);
+    background: var(--azul);
+    border: 1px solid var(--azul-borda);
+    border-radius: 3px;
+    padding: 0 8px;
+    font-size: var(--fs-base);
+    font-weight: 600;
+    text-align: center;
+    outline: none;
+}
+.comanda-qtd input:focus { border-color: var(--azul-foco); }
+
+/* Badge da comanda biped (aparece inline ao lado do input da comanda) */
+.comanda-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
     background: var(--amarelo);
-    padding: clamp(8px, 1vh, 14px) clamp(12px, 1.4vw, 22px);
     border: 1px solid #d9ae00;
     border-radius: 3px;
+    padding: 0 12px;
+    height: clamp(44px, 5.5vh, 54px);
+    white-space: nowrap;
 }
-.comanda-cabecalho .comanda-label {
+.comanda-badge .comanda-label {
     font-size: var(--fs-pequena);
     text-transform: uppercase;
     letter-spacing: 1.5px;
     color: #5a4500;
-    margin-right: 8px;
 }
-.comanda-cabecalho .comanda-codigo {
-    font-size: var(--fs-grande);
+.comanda-badge .comanda-codigo {
+    font-size: var(--fs-titulo);
     font-weight: 800;
-    letter-spacing: 2px;
+    letter-spacing: 1.5px;
 }
-.comanda-cabecalho .comanda-descricao {
-    font-size: var(--fs-base);
+.comanda-badge .comanda-descricao {
+    font-size: var(--fs-pequena);
     color: #5a4500;
-    margin-left: 6px;
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
-.comanda-cabecalho .btn-secundario {
+.btn-trocar {
+    height: clamp(44px, 5.5vh, 54px);
     background: transparent;
     border: 1px solid #5a4500;
     color: #5a4500;
-    padding: 6px 14px;
+    padding: 0 14px;
     border-radius: 3px;
     cursor: pointer;
     font-weight: 600;
@@ -1110,35 +1198,7 @@ kbd {
     letter-spacing: 1px;
     font-size: var(--fs-pequena);
 }
-.comanda-cabecalho .btn-secundario:hover { background: rgba(0,0,0,0.08); }
-
-.comanda-bip-produto {
-    display: grid;
-    grid-template-columns: 1fr 180px;
-    gap: 12px;
-    align-items: end;
-}
-.comanda-bip-produto label {
-    display: block;
-    font-size: var(--fs-pequena);
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 1px;
-    margin-bottom: 4px;
-}
-.comanda-bip-produto input {
-    width: 100%;
-    height: clamp(44px, 6vh, 64px);
-    background: var(--azul);
-    border: 1px solid var(--azul-borda);
-    border-radius: 3px;
-    padding: 0 12px;
-    font-size: var(--fs-titulo);
-    font-weight: 600;
-    outline: none;
-}
-.comanda-bip-produto input:focus { border-color: var(--azul-foco); }
-.comanda-bip-produto .comanda-qtd input { text-align: center; }
+.btn-trocar:hover { background: rgba(0,0,0,0.08); }
 
 .comanda-grid-wrap {
     overflow: auto;
@@ -1335,6 +1395,101 @@ kbd {
 }
 .modal-card.sistema #btn-sistema-desligar { color: #c0392b; }
 .modal-card.sistema #btn-sistema-reiniciar { color: #1f6391; }
+
+/* ===========================================================
+   Modal de confirmação (substitui o confirm() do navegador).
+   =========================================================== */
+.modal-card.confirmar { width: min(520px, 92vw); }
+.modal-card.confirmar .cf-mensagem {
+    font-size: var(--fs-base);
+    line-height: 1.5;
+    margin: 4px 0 18px;
+    color: #2c3e50;
+}
+.modal-card.confirmar .cf-acoes {
+    display: flex;
+    gap: 12px;
+    justify-content: flex-end;
+}
+.modal-card.confirmar .cf-acoes .btn-primario,
+.modal-card.confirmar .cf-acoes .btn-secundario {
+    min-width: 140px;
+}
+/* Variante "perigoso" do botão de confirmar (deletar / reiniciar etc.) */
+.btn-primario.perigoso {
+    background: #c0392b;
+    border-color: #a93226;
+}
+.btn-primario.perigoso:hover { filter: brightness(0.95); }
+
+/* ===========================================================
+   Sincronização sequencial (dentro do modal de Configurações).
+   =========================================================== */
+.sync-passos {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 8px;
+}
+.sync-passo {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+.sync-passo .btn-secundario { min-width: 240px; }
+.sync-status {
+    font-size: 0.92em;
+    color: #666;
+}
+.sync-status.andamento { color: #1f6391; }
+.sync-status.ok        { color: #27ae60; font-weight: 600; }
+.sync-status.erro      { color: #c0392b; font-weight: 600; }
+
+/* Banco compartilhado (v6) — chip de estado + mensagem do teste */
+.db-estado {
+    margin-left: 10px;
+    font-size: 0.78em;
+    font-weight: 500;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(0,0,0,0.05);
+    color: #555;
+}
+.db-estado.ok   { background: rgba(39, 174, 96, 0.15); color: #1e8449; }
+.db-estado.erro { background: rgba(192, 57, 43, 0.15); color: #922b21; }
+.db-mensagem {
+    font-size: 0.92em;
+    color: #666;
+    flex: 1;
+    align-self: center;
+}
+.db-mensagem.ok   { color: #27ae60; font-weight: 600; }
+.db-mensagem.erro { color: #c0392b; font-weight: 600; }
+
+/* Banner persistente na topbar quando PDV cliente está offline */
+.db-banner {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #c0392b;
+    color: white;
+    font-weight: 600;
+    padding: 4px 12px;
+    border: none;
+    border-radius: 4px;
+    margin-left: 12px;
+    cursor: pointer;
+    font-size: 0.9em;
+    animation: db-banner-pulse 2s infinite;
+}
+.db-banner:hover { background: #a93226; }
+.db-banner.aviso { background: #d68910; animation: none; }
+.db-banner.aviso:hover { background: #b9770e; }
+.db-banner-icone { font-size: 1.1em; }
+@keyframes db-banner-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(192, 57, 43, 0.4); }
+    50%      { box-shadow: 0 0 0 6px rgba(192, 57, 43, 0); }
+}
 
 /* ===========================================================
    RESPONSIVO ESPECÍFICO
