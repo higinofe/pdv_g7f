@@ -152,39 +152,19 @@ CREATE TABLE IF NOT EXISTS venda_pagamentos (
     FOREIGN KEY (venda_id) REFERENCES vendas(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Comandas: pedido em aberto, baixado em qualquer caixa
+-- Comandas: espelho local do cadastro do ERP (importação apenas).
+-- O PDV não lança itens nem baixa comanda no caixa.
 CREATE TABLE IF NOT EXISTS comandas (
     id              INT AUTO_INCREMENT PRIMARY KEY,
     codigo          VARCHAR(60) NOT NULL UNIQUE,
     erp_id          INT DEFAULT NULL,
     descricao       VARCHAR(180) DEFAULT NULL,
     status          VARCHAR(20) NOT NULL DEFAULT 'aberta',
-    pdv_origem      VARCHAR(64) DEFAULT NULL,
-    venda_id        INT DEFAULT NULL,
     sincronizado_em DATETIME DEFAULT NULL,
     criado_em       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     atualizado_em   DATETIME DEFAULT NULL,
     INDEX idx_comandas_status (status),
-    INDEX idx_comandas_codigo (codigo),
-    FOREIGN KEY (venda_id) REFERENCES vendas(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- Itens lançados em cada comanda. Inclui `pdv_origem` pra rastrear qual
--- terminal lançou cada item (cenário 2 PDVs + 3 comandas — saber de onde
--- veio o item facilita debug se um item duplicar ou faltar).
-CREATE TABLE IF NOT EXISTS comanda_itens (
-    id              INT AUTO_INCREMENT PRIMARY KEY,
-    comanda_id      INT NOT NULL,
-    produto_codigo  VARCHAR(60) NOT NULL,
-    produto_erp_id  INT DEFAULT NULL,
-    descricao       VARCHAR(255) NOT NULL,
-    quantidade      DECIMAL(14,4) NOT NULL DEFAULT 1,
-    preco_unitario  DECIMAL(14,4) NOT NULL DEFAULT 0,
-    subtotal        DECIMAL(14,2) NOT NULL DEFAULT 0,
-    pdv_origem      VARCHAR(64) DEFAULT NULL,
-    criado_em       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    INDEX idx_comanda_itens_comanda (comanda_id),
-    FOREIGN KEY (comanda_id) REFERENCES comandas(id) ON DELETE CASCADE
+    INDEX idx_comandas_codigo (codigo)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Log simples

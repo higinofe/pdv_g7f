@@ -4,8 +4,9 @@ require __DIR__ . '/../../app/bootstrap.php';
 use App\Helpers\Response;
 use App\Services\ComandaSync;
 
-// Sem auth: é usado pela tela de terminal de comanda (que não exige login)
-// e também pode ser disparado da frente de caixa.
+// Importa do ERP o cadastro de comandas (o PDV não opera comandas — só
+// espelha a lista). Disparado pela tela de configurações da integração,
+// que também roda na splash (sem sessão de operador) — por isso sem auth.
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     Response::erro('Método não permitido', 405);
 }

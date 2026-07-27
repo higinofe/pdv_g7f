@@ -47,20 +47,6 @@ document.addEventListener('keydown', (e) => {
     abrirAjuda();
 });
 
-// ============================================================
-// Modo "só comanda" — Ctrl+M. Em frente de caixa (busca-produto
-// na tela), alterna o modo onde o próximo Enter no input só tenta
-// como comanda, sem fallback pra produto. Evita conflito entre
-// EAN de produto e código de comanda com mesmo dígito.
-// ============================================================
-document.addEventListener('keydown', (e) => {
-    if (!e.ctrlKey || e.altKey || e.shiftKey) return;
-    if (e.key.toLowerCase() !== 'm') return;
-    if (!document.getElementById('busca-produto')) return;
-    e.preventDefault();
-    window.__pdvToggleModoComanda?.();
-});
-
 // Ctrl+, global — funciona em SPLASH e em frente de caixa. O fluxo
 // completo (exigirAdmin + abrirConfigIntegracao) é definido logo abaixo
 // no escopo de módulo, então roda em ambos os modos sem fallback.
@@ -128,32 +114,6 @@ async function inicializarSplash() {
         rodarSlideshow(slides.length, intervaloMs);
     }
 
-    // Atalho dedicado: F4 (ou clique no botão) abre o terminal de comanda.
-    // O modo comanda só roda com o caixa fechado (comanda.php redireciona
-    // pra "/" caso contrário). Em vez de simplesmente desabilitar o F4
-    // quando o caixa está aberto, damos feedback explícito — o operador
-    // saber que precisa fechar o caixa antes.
-    const irParaComanda = () => {
-        if (caixaAberto) {
-            toast('O modo comanda só está disponível com o caixa fechado. Feche o caixa primeiro.', 'aviso', 5000);
-            return;
-        }
-        window.location.href = '/comanda.php';
-    };
-    document.getElementById('btn-comanda')?.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        irParaComanda();
-    });
-    // F4 em fase de captura — funciona mesmo com o modal de login aberto.
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'F4' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-            e.preventDefault();
-            e.stopPropagation();
-            irParaComanda();
-        }
-    }, true);
-
     // Captura qualquer interação (tecla, clique ou toque) para abrir o login
     const abrirLogin = (e) => {
         // Não dispara se o evento veio de dentro de um modal já aberto
@@ -163,8 +123,6 @@ async function inicializarSplash() {
             // Combos com Ctrl/Alt/Meta (ex.: Ctrl+, p/ config, Ctrl+H p/ ajuda)
             // têm tratamento próprio — não abrem o login.
             if (e.ctrlKey || e.altKey || e.metaKey) return;
-            // F4 já foi tratado no listener de captura acima.
-            if (e.key === 'F4') return;
         }
         modal.abrir('modal-operador-login');
     };
@@ -920,31 +878,25 @@ if (!emSplash) {
 
     // ---------- Frente de caixa ----------
     let ultimaVendaId = null;
-    let comandaAtiva = null;   // { codigo, descricao } — preenchida ao bipar uma comanda
     let qtdPendente  = null;   // multiplicador armado por "*2" — vale no próximo produto
 
     const buscaInput = document.getElementById('busca-produto');
     const qtdInput   = document.getElementById('qtd');
 
-    function pintarComandaAtiva() {
-        // Recompõe o rótulo do campo com os badges de comanda e de quantidade
-        // armada, e realça/orienta o input quando há multiplicador pendente.
-        // (Nome mantido: já é chamado em vários pontos; agora também reflete o
-        // multiplicador "*2".)
+    const PLACEHOLDER_PADRAO = 'Bipe o produto ou digite o código + ENTER  ·  para multiplicar: digite *2 e bipe o produto';
+
+    function pintarQtdPendente() {
+        // Recompõe o rótulo do campo com o badge de quantidade armada e
+        // realça/orienta o input quando há multiplicador pendente.
         const label = document.querySelector('.entrada-campo > label');
         if (label) {
             let html = 'Código do produto';
-            if (comandaAtiva) {
-                html += ` <span class="badge-comanda">Comanda ${escapar(comandaAtiva.codigo)}${comandaAtiva.descricao ? ' — ' + escapar(comandaAtiva.descricao) : ''}</span>`;
-            }
             if (qtdPendente != null) {
                 html += ` <span class="badge-qtd">× ${escapar(fmt.qtd(qtdPendente))}</span>`;
             }
             label.innerHTML = html;
         }
-        // Realça o input quando há multiplicador armado — exceto no modo
-        // comanda-only, que tem placeholder próprio.
-        if (buscaInput && !modoComandaOnly) {
+        if (buscaInput) {
             buscaInput.classList.toggle('modo-qtd', qtdPendente != null);
             buscaInput.placeholder = qtdPendente != null
                 ? `× ${fmt.qtd(qtdPendente)} — bipe ou digite o produto para multiplicar`
@@ -952,81 +904,7 @@ if (!emSplash) {
         }
     }
 
-    // ----- Modo "só comanda" -----
-    // Ativado por Ctrl+H (handler global no topo do app.js). Quando ativo,
-    // o próximo Enter no busca-produto só tenta a busca como comanda — sem
-    // fallback pra produto. Resolve conflito quando código de comanda e EAN
-    // de produto coincidem. Sai automaticamente após bipar com sucesso ou
-    // ao pressionar Esc/Ctrl+H novamente.
-    const PLACEHOLDER_PADRAO = 'Bipe o produto ou digite o código + ENTER  ·  para multiplicar: digite *2 e bipe o produto';
-    const PLACEHOLDER_COMANDA = '🧾 MODO COMANDA — bipe a comanda (Ctrl+M ou Esc para sair)';
-    let modoComandaOnly = false;
-    function pintarModoComanda() {
-        if (!buscaInput) return;
-        if (modoComandaOnly) {
-            buscaInput.classList.add('modo-comanda');
-            buscaInput.placeholder = PLACEHOLDER_COMANDA;
-        } else {
-            buscaInput.classList.remove('modo-comanda');
-            buscaInput.placeholder = PLACEHOLDER_PADRAO;
-        }
-    }
-    window.__pdvToggleModoComanda = () => {
-        modoComandaOnly = !modoComandaOnly;
-        pintarModoComanda();
-        buscaInput?.focus();
-        if (modoComandaOnly) {
-            toast('Modo comanda ativado (Ctrl+M) — Enter só bipa comanda', 'aviso', 3500);
-        }
-    };
-
-    async function tentarCarregarComanda(codigo) {
-        // Tenta como comanda primeiro. Retorna true se carregou.
-        try {
-            const r = await api.buscarComanda(codigo);
-            if (!r.comanda || r.comanda.status !== 'aberta') return false;
-            if (!carrinho.vazio()) {
-                const ok = await confirmar({
-                    titulo:    `Carregar comanda ${r.comanda.codigo}?`,
-                    mensagem:  `Há itens no carrinho. Eles serão substituídos pelos itens da comanda.`,
-                    confirmar: 'Substituir',
-                    perigoso:  true,
-                });
-                if (!ok) return true;   // user recusou — tratado como "intenção de comanda"
-                carrinho.limpar();
-            }
-            (r.itens || []).forEach(it => {
-                // Reconstrói o "produto" mínimo que o carrinho espera.
-                carrinho.adicionar({
-                    codigo:     it.produto_codigo,
-                    erp_id:     it.produto_erp_id,
-                    descricao:  it.descricao,
-                    preco:      Number(it.preco_unitario) || 0,
-                }, Number(it.quantidade) || 1);
-            });
-            comandaAtiva = { codigo: r.comanda.codigo, descricao: r.comanda.descricao };
-            pintarComandaAtiva();
-            toast(`Comanda ${r.comanda.codigo} carregada (${r.itens.length} item(ns))`, 'sucesso', 4000);
-            return true;
-        } catch (err) {
-            // 404 = não é uma comanda → cai pro fluxo de produto.
-            if (err.status === 404) return false;
-            // Outros erros (rede, 409): mostra mensagem mas não impede tentar como produto.
-            return false;
-        }
-    }
-
     buscaInput?.addEventListener('keydown', async (e) => {
-        // Esc no busca: se modo comanda está ativo, sai do modo sem perder
-        // o que estiver digitado. Bubble preventDefault pra não cair no
-        // handler global de Esc (que fecha modais).
-        if (e.key === 'Escape' && modoComandaOnly) {
-            modoComandaOnly = false;
-            pintarModoComanda();
-            e.preventDefault();
-            e.stopPropagation();
-            return;
-        }
         if (e.key !== 'Enter') return;
         e.preventDefault();
         let valor = buscaInput.value.trim();
@@ -1036,20 +914,18 @@ if (!emSplash) {
         // quantidade do PRÓXIMO produto. Feito pro leitor de código de barras:
         // o leitor manda o código + Enter, então a quantidade tem que vir ANTES
         // ("*2" [Enter] → bipe o produto → entra ×2). Sem armar, entra ×1.
-        // "*" ou "*0" sozinho cancela e volta pra ×1. Não vale no modo comanda.
-        if (!modoComandaOnly) {
-            const mArma = valor.match(/^[*xX]\s*([\d.,]*)$/) || valor.match(/^([\d.,]+)\s*[*xX]$/);
-            if (mArma) {
-                const n = parseNumBR(mArma[1] || '');
-                qtdPendente = (n && n > 0) ? n : null;
-                pintarComandaAtiva();
-                if (qtdPendente != null) {
-                    toast(`Multiplicador ×${fmt.qtd(qtdPendente)} — bipe o produto`, 'aviso', 2500);
-                }
-                buscaInput.value = '';
-                buscaInput.focus();
-                return;
+        // "*" ou "*0" sozinho cancela e volta pra ×1.
+        const mArma = valor.match(/^[*xX]\s*([\d.,]*)$/) || valor.match(/^([\d.,]+)\s*[*xX]$/);
+        if (mArma) {
+            const n = parseNumBR(mArma[1] || '');
+            qtdPendente = (n && n > 0) ? n : null;
+            pintarQtdPendente();
+            if (qtdPendente != null) {
+                toast(`Multiplicador ×${fmt.qtd(qtdPendente)} — bipe o produto`, 'aviso', 2500);
             }
+            buscaInput.value = '';
+            buscaInput.focus();
+            return;
         }
 
         // Aceita "quantidade*código" (ou "x") — ex.: 3*1001, 2,5x1008. Sem o
@@ -1063,39 +939,13 @@ if (!emSplash) {
         // Multiplicador armado por "*2" vence o padrão/campo oculto.
         if (qtdPendente != null) qtd = qtdPendente;
 
-        // Modo comanda-only (Ctrl+M ativo): só tenta como comanda, sem
-        // fallback de produto. Se não achar, mostra erro específico.
-        if (modoComandaOnly) {
-            const ok = await tentarCarregarComanda(valor);
-            buscaInput.value = '';
-            qtdInput.value = 1;
-            if (ok) {
-                modoComandaOnly = false;
-                pintarModoComanda();
-            } else {
-                toast(`Comanda "${valor}" não encontrada`, 'erro', 4500);
-            }
-            buscaInput.focus();
-            return;
-        }
-
-        // Comportamento padrão: tenta comanda primeiro, cai pra produto.
-        if (await tentarCarregarComanda(valor)) {
-            qtdPendente = null;
-            buscaInput.value = '';
-            qtdInput.value = 1;
-            pintarComandaAtiva();
-            buscaInput.focus();
-            return;
-        }
-
         try {
             const r = await api.buscarProduto(valor);
             carrinho.adicionar(r.produto, qtd);
             qtdPendente = null;          // consome o multiplicador armado
             buscaInput.value = '';
             qtdInput.value = 1;
-            pintarComandaAtiva();        // limpa badge/realce do multiplicador
+            pintarQtdPendente();         // limpa badge/realce do multiplicador
             buscaInput.focus();
         } catch (err) {
             toast(err.message, 'erro');
@@ -1456,7 +1306,6 @@ if (!emSplash) {
         ultimaVendaId = null;
         cpfCliente = null;
         pintarCpf();
-        if (comandaAtiva) { comandaAtiva = null; pintarComandaAtiva(); }
         atualizarBotaoCupom();
         toast('Venda cancelada', 'aviso');
         buscaInput?.focus();
@@ -1692,7 +1541,6 @@ if (!emSplash) {
             pagamentos:      pagamentosEmAndamento.map(p => ({ forma: p.forma, valor: p.valor })),
             valor_recebido:  pagRecebido(),
             valor_troco:     pagTroco(),
-            comanda_codigo:  comandaAtiva?.codigo || null,
             cpf_cliente:     cpfCliente,
         };
 
@@ -1711,11 +1559,6 @@ if (!emSplash) {
             carrinho.limpar();
             cpfCliente = null;
             pintarCpf();
-            if (comandaAtiva) {
-                toast(`Comanda ${comandaAtiva.codigo} baixada`, 'sucesso', 3500);
-                comandaAtiva = null;
-                pintarComandaAtiva();
-            }
 
             const msg = r.offline
                 ? `Venda salva offline (#${r.venda_id}). Será sincronizada.`

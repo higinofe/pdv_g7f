@@ -148,43 +148,22 @@ CREATE TABLE IF NOT EXISTS venda_pagamentos (
 CREATE INDEX IF NOT EXISTS idx_venda_pagamentos_venda ON venda_pagamentos (venda_id);
 CREATE INDEX IF NOT EXISTS idx_venda_pagamentos_forma ON venda_pagamentos (forma);
 
--- Comandas: pedido em aberto que pode ser lançado num "terminal de comanda"
--- (sem login) e depois baixado em qualquer caixa. A lista de comandas
--- "válidas" vem do ERP via /api/pdv/comandas?pdv= ; os itens são lançados
--- localmente até a baixa no caixa.
+-- Comandas: espelho local do cadastro de comandas do ERP, importado via
+-- /api/pdv/comandas?pdv= . O PDV NÃO opera comandas (não lança itens nem
+-- baixa comanda no caixa) — a tabela existe só para consulta/conferência.
 CREATE TABLE IF NOT EXISTS comandas (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    codigo          TEXT NOT NULL UNIQUE,    -- código que será bipado (ex.: C001, número da mesa, etc.)
+    codigo          TEXT NOT NULL UNIQUE,    -- código da comanda no ERP (ex.: C001, número da mesa)
     erp_id          INTEGER,                 -- id remoto, se vier do ERP
     descricao       TEXT,                    -- ex.: "Mesa 01", "Cliente João"
-    status          TEXT NOT NULL DEFAULT 'aberta', -- 'aberta' (sempre — comanda é reutilizável; ao baixar no caixa os itens são apagados mas o status permanece)
-    pdv_origem      TEXT,                    -- PDV que lançou (terminal de comanda)
-    venda_id        INTEGER,                 -- última venda que baixou esta comanda (sobrescrito a cada reuso)
+    status          TEXT NOT NULL DEFAULT 'aberta',
     sincronizado_em TEXT,                    -- última sync com ERP
     criado_em       TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-    atualizado_em   TEXT,
-    FOREIGN KEY (venda_id) REFERENCES vendas(id)
+    atualizado_em   TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_comandas_status ON comandas (status);
 CREATE INDEX IF NOT EXISTS idx_comandas_codigo ON comandas (codigo);
-
--- Itens lançados em cada comanda
-CREATE TABLE IF NOT EXISTS comanda_itens (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    comanda_id      INTEGER NOT NULL,
-    produto_codigo  TEXT NOT NULL,
-    produto_erp_id  INTEGER,
-    descricao       TEXT NOT NULL,
-    quantidade      REAL NOT NULL DEFAULT 1,
-    preco_unitario  REAL NOT NULL DEFAULT 0,
-    subtotal        REAL NOT NULL DEFAULT 0,
-    pdv_origem      TEXT,
-    criado_em       TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-    FOREIGN KEY (comanda_id) REFERENCES comandas(id) ON DELETE CASCADE
-);
-
-CREATE INDEX IF NOT EXISTS idx_comanda_itens_comanda ON comanda_itens (comanda_id);
 
 -- Log simples de eventos (carga, sync, erros)
 CREATE TABLE IF NOT EXISTS logs (

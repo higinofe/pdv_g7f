@@ -173,21 +173,22 @@ ISO oficial, deixa você adicionar arquivos e gerar uma nova ISO via wizard.
 Cada instalação já vem com MariaDB + driver `pdo_mysql` prontos. O papel
 default é `standalone` (banco SQLite local, idêntico à v5).
 
-Para montar um cenário com 2 PDVs e 3 comandas compartilhando o mesmo banco:
+Para montar um cenário com vários PDVs compartilhando o mesmo banco:
 
 1. **No PDV servidor** (geralmente o caixa principal ou um mini-PC dedicado):
    - Ctrl+, → bloco "Banco compartilhado" → papel **Servidor**
    - Confirme host=`127.0.0.1`, porta=`3306`, banco=`pdv`, usuário=`pdv`
    - A senha já está gravada no `.env` durante a instalação — mostre-a com
      `sudo grep PDV_SERVIDOR_SENHA /var/www/pdv/config/.env`
-2. **Em cada PDV cliente** (terminais de comanda, caixas secundários):
+2. **Em cada PDV cliente** (caixas secundários):
    - Ctrl+, → bloco "Banco compartilhado" → papel **Cliente**
    - Host = IP LAN do servidor (ex.: `192.168.0.50`), porta `3306`,
      mesmas credenciais que aparecem no `.env` do servidor
    - Botão "Testar banco" deve retornar `Conexão OK com … (MariaDB X.Y.Z, N ms)`
 3. **Comportamento durante outage**: se o cliente perde conexão com o
    servidor, aparece um banner vermelho na topbar. Vendas continuam (vão pro
-   SQLite local). Comandas/produtos bloqueiam com mensagem explicando qual
+   SQLite local). Operações que dependem do banco compartilhado bloqueiam
+   com mensagem explicando qual
    PDV servidor não respondeu. Quando o servidor volta, o banner vira
    amarelo "N vendas offline a sincronizar — clique" e o operador pode
    drenar a fila.

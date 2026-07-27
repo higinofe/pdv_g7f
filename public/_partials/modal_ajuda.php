@@ -35,7 +35,6 @@
                     <h3>Globais</h3>
                     <dl>
                         <dt><kbd>Ctrl</kbd>+<kbd>H</kbd></dt>  <dd>Abrir esta ajuda</dd>
-                        <dt><kbd>Ctrl</kbd>+<kbd>M</kbd></dt>  <dd>Bipa somente comanda</dd>
                         <dt><kbd>Ctrl</kbd>+<kbd>D</kbd></dt>  <dd>Aplicar desconto</dd>
                         <dt><kbd>Ctrl</kbd>+<kbd>R</kbd></dt>  <dd>Reiniciar caixa (troca de operador, mantém o caixa aberto)</dd>
                         <dt><kbd>Ctrl</kbd>+<kbd>O</kbd></dt>          <dd>Sincronizar operadores com o ERP <small>(senha admin)</small></dd>
@@ -45,16 +44,10 @@
                         <dt><kbd>Esc</kbd></dt>                <dd>Fechar modal aberto</dd>
                     </dl>
 
-                    <h3>Modo Comanda</h3>
-                    <dl>
-                        <dt><kbd>F4</kbd></dt>                 <dd>Abrir terminal de comanda <small>(só disponível com o caixa fechado, sem login)</small></dd>
-                    </dl>
-
                     <h3>Tela inicial (caixa fechado)</h3>
                     <dl>
                         <dt><kbd>Qualquer tecla</kbd></dt>     <dd>Abre o login do operador</dd>
                         <dt><kbd>Toque na tela</kbd></dt>      <dd>Idem — também abre o login</dd>
-                        <dt><kbd>F4</kbd></dt>                 <dd>Atalho direto pro modo comanda</dd>
                     </dl>
                 </section>
             </div>

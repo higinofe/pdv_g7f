@@ -18,8 +18,7 @@ use PDO;
  *   - Sessão de caixa do outage NÃO é replicada (sessao_id vai NULL no servidor).
  *     O fechamento de caixa local continua sendo enviado ao ERP normalmente.
  *   - IDs locais NÃO são preservados; o MariaDB gera novos. Outras tabelas
- *     que referenciam venda_id local (ex.: comandas.venda_id, se houve baixa
- *     durante outage) precisarão de reconciliação manual.
+ *     que referenciem venda_id local precisarão de reconciliação manual.
  *
  * Idempotência: usa `vendas_drenadas` table no SQLite local pra marcar quais
  * vendas já foram replicadas — assim chamar drenar() duas vezes não duplica.

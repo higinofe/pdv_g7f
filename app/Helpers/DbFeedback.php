@@ -6,7 +6,7 @@ namespace App\Helpers;
  *
  * Quando o PDV está em modo `cliente_offline` (não conseguiu falar com o
  * MariaDB do servidor), operações que dependem de dados compartilhados
- * (comandas, produtos atualizados, fechamentos sincronizados) precisam
+ * (produtos atualizados, fechamentos sincronizados) precisam
  * responder com uma mensagem que identifique:
  *   - QUE PDV está com problema (host:porta)
  *   - QUAL ERRO o driver reportou (timeout, recusou, auth, etc.)
@@ -18,11 +18,11 @@ class DbFeedback
 {
     /**
      * Aborta a requisição com Response::erro 503 se o PDV cliente estiver
-     * em modo offline. Mensagem inclui contexto da operação ("ao buscar
-     * comanda", "ao lançar item") + host:porta do servidor + erro do driver.
+     * em modo offline. Mensagem inclui contexto da operação ("ao sincronizar
+     * produtos") + host:porta do servidor + erro do driver.
      *
-     * Para operações que TÊM que funcionar com o servidor (lançar item de
-     * comanda, finalizar venda que vai pro caixa de outro PDV).
+     * Para operações que TÊM que funcionar com o servidor (ex.: finalizar
+     * venda que vai pro caixa de outro PDV).
      */
     public static function exigirServidorOnline(string $operacao): void
     {

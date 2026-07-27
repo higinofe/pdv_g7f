@@ -1,7 +1,6 @@
 // Reiniciar / Desligar o computador do PDV pela interface.
-// Usado tanto pela frente de caixa quanto pelo terminal de comanda — por
-// isso é um módulo isolado, sem depender de api.js (comanda.js não importa
-// api.js para evitar pegar a sessão).
+// Módulo isolado (não depende de api.js) para poder ser carregado tanto
+// pela splash quanto pela frente de caixa.
 
 import { toast, loading, modal, confirmar } from './ui.js';
 

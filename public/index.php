@@ -88,10 +88,6 @@ $jsVer  = max(
                         <span class="splash-estado-bolinha"></span>
                         Caixa <?= $caixaAberto ? 'ABERTO' : 'FECHADO' ?>
                     </span>
-                    <button type="button" class="splash-comanda" id="btn-comanda"
-                            title="<?= $caixaAberto
-                                ? 'Modo comanda só está disponível com o caixa fechado'
-                                : 'Terminal de Comanda (F4)' ?>">Comanda <span class="kbd-inline">F4</span></button>
                     <button type="button" class="splash-help" id="btn-ajuda" title="Ajuda (Ctrl+H)">Ajuda <span class="kbd-inline">Ctrl+H</span></button>
                     <button type="button" class="splash-sistema" id="btn-sistema" title="Reiniciar / Desligar (Ctrl+Shift+P)">⏻ Sistema <span class="kbd-inline">Ctrl+Shift+P</span></button>
                 </span>
@@ -586,8 +582,8 @@ $jsVer  = max(
                     <p class="hint">
                         Define se este PDV usa banco local (modo isolado), <strong>serve</strong>
                         o banco para outros PDVs na rede ou <strong>consome</strong> o banco de outro
-                        PDV (servidor). Quando 2 PDVs + comandas precisam enxergar a mesma comanda
-                        no caixa, escolha um como servidor e os demais como cliente.
+                        PDV (servidor). Quando vários PDVs precisam enxergar os mesmos dados
+                        (produtos, operadores, vendas), escolha um como servidor e os demais como cliente.
                     </p>
                     <label>Papel deste PDV
                         <select id="cfg-PDV_ROLE" autocomplete="off">

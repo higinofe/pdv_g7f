@@ -9,9 +9,9 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     Response::erro('Método não permitido', 405);
 }
 
-// Sem exigir login: o botão "Sistema" é exposto na splash (pré-login) e no
-// terminal de comanda (que não tem sessão). A ação é física no próprio PDV
-// — equivalente a apertar o botão de energia da máquina.
+// Sem exigir login: o botão "Sistema" é exposto na splash (pré-login).
+// A ação é física no próprio PDV — equivalente a apertar o botão de
+// energia da máquina.
 
 $dados = json_decode(file_get_contents('php://input'), true) ?? [];
 $acao  = (string) ($dados['acao'] ?? '');

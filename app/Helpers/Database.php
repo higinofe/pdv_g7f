@@ -12,8 +12,8 @@ use PDOException;
  *   - PDV_ROLE=servidor   : MariaDB local serve esse PDV + clientes na rede.
  *   - PDV_ROLE=cliente    : MariaDB de outro PDV via TCP. Em caso de falha de
  *                           conexão, cai pra SQLite local em modo OFFLINE
- *                           (vendas continuam, comandas/produtos ficam
- *                           limitados ao cache local).
+ *                           (vendas continuam, produtos ficam limitados
+ *                           ao cache local).
  *
  * O método `pdo()` devolve a conexão "primária" do momento (MySQL quando
  * online, SQLite no fallback). `pdoLocal()` sempre devolve o SQLite local
@@ -93,7 +93,7 @@ class Database
 
         // Cliente sem conexão: cai pra SQLite local em modo offline.
         // Vendas conseguem continuar (status='pendente' → drenado quando
-        // reconectar); comandas/produtos ficam limitados ao cache local.
+        // reconectar); produtos ficam limitados ao cache local.
         Logger::alerta('PDV cliente em modo OFFLINE (MariaDB indisponível)', [
             'host'  => $cfg['mysql']['host'],
             'porta' => $cfg['mysql']['porta'],
@@ -402,10 +402,6 @@ class Database
                 $pdo->exec('ALTER TABLE sessoes_caixa ADD COLUMN tentativas_envio INTEGER NOT NULL DEFAULT 0');
             if (!self::colunaExiste($pdo, 'sessoes_caixa', 'ultimo_erro_envio'))
                 $pdo->exec('ALTER TABLE sessoes_caixa ADD COLUMN ultimo_erro_envio TEXT');
-        }
-        if (self::tabelaExiste($pdo, 'comandas') && self::tabelaExiste($pdo, 'comanda_itens')) {
-            $pdo->exec("DELETE FROM comanda_itens WHERE comanda_id IN (SELECT id FROM comandas WHERE status = 'finalizada')");
-            $pdo->exec("UPDATE comandas SET status = 'aberta' WHERE status = 'finalizada'");
         }
     }
 

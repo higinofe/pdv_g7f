@@ -76,8 +76,7 @@ export const api = {
     syncVendas:      ()                => api.post('/api/sync_vendas.php',     {}),
     syncFechamentos: ()                => api.post('/api/sync_fechamentos.php',{}),
 
-    // Comandas (terminal sem login + integração no caixa)
-    buscarComanda:   (codigo)          => api.get (`/api/comanda_buscar.php?codigo=${encodeURIComponent(codigo)}`),
+    // Comandas — só a importação do cadastro do ERP (o PDV não opera comandas)
     comandasSync:    ()                => api.post('/api/comandas_sync.php',   {}),
 
     // Sistema operacional do PDV (reiniciar / desligar a máquina)
