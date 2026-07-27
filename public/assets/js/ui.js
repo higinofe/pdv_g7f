@@ -9,6 +9,12 @@ export const fmt = {
         const n = Number(v) || 0;
         return n.toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 3 });
     },
+    // Número monetário SEM o símbolo "R$" — usado no cupom/total do novo
+    // layout, onde o rótulo já traz "R$" (ex.: "Total R$" + "24,90").
+    num(v) {
+        const n = Number(v) || 0;
+        return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    },
 };
 
 export function toast(mensagem, tipo = 'sucesso', duracao = 3500) {

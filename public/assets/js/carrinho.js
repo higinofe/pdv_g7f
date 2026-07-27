@@ -75,6 +75,11 @@ export function total() {
     return Math.max(0, subtotalBruto() - descontoVenda);
 }
 
+// Subtotal bruto (soma dos itens, antes do desconto) e desconto atual em R$.
+// Expostos para o modal de pagamento mostrar Subtotal / Desconto / Total.
+export function subtotal() { return subtotalBruto(); }
+export function desconto() { return descontoVenda; }
+
 export function snapshot() {
     return {
         itens: itens.map(i => ({ ...i })),
@@ -87,37 +92,52 @@ export function vazio() { return itens.length === 0; }
 export function ultimo() { return itens[itens.length - 1] || null; }
 
 function render() {
-    const tbody = document.getElementById('carrinho-body');
-    if (!tbody) return;
+    const lista = document.getElementById('carrinho-body');
+    if (!lista) return;
 
     if (itens.length === 0) {
-        tbody.innerHTML = `<tr class="vazio"><td colspan="6">Carrinho vazio — bipe um produto para começar</td></tr>`;
+        lista.innerHTML = `<div class="cupom-vazio">Cupom vazio</div>`;
     } else {
-        tbody.innerHTML = itens.map((it, idx) => `
-            <tr data-idx="${idx}" class="${idx === indiceSelecionado ? 'selecionado' : ''}">
-                <td class="col-item">${idx + 1}</td>
-                <td class="col-cod">${escapar(it.produto_codigo)}</td>
-                <td class="col-desc">${escapar(it.descricao)}</td>
-                <td class="col-num">${fmt.qtd(it.quantidade)}</td>
-                <td class="col-num">${fmt.moeda(it.preco_unitario)}</td>
-                <td class="col-num"><strong>${fmt.moeda(it.subtotal)}</strong></td>
-            </tr>
+        lista.innerHTML = itens.map((it, idx) => `
+            <div class="cupom-linha ${idx === indiceSelecionado ? 'selecionado' : ''}" data-idx="${idx}">
+                <span class="cupom-seq">${String(idx + 1).padStart(3, '0')}</span>
+                <span class="cupom-desc">
+                    <span class="cupom-nome">${escapar(it.descricao)}</span>
+                    <span class="cupom-sub">${fmt.qtd(it.quantidade)} × ${fmt.num(it.preco_unitario)}</span>
+                </span>
+                <span class="cupom-valor">${fmt.num(it.subtotal)}</span>
+            </div>
         `).join('');
 
-        tbody.querySelectorAll('tr').forEach(tr => {
-            tr.addEventListener('click', () => {
-                indiceSelecionado = Number(tr.dataset.idx);
+        lista.querySelectorAll('.cupom-linha').forEach(row => {
+            row.addEventListener('click', () => {
+                indiceSelecionado = Number(row.dataset.idx);
                 render();
             });
         });
+
+        // Rola até o item mais recente (base da lista).
+        lista.scrollTop = lista.scrollHeight;
     }
 
     // Totalização
-    document.getElementById('total-valor').textContent    = fmt.moeda(total());
+    const totalEl = document.getElementById('total-valor');
+    if (totalEl) totalEl.textContent = fmt.num(total());
+
+    const countEl = document.getElementById('cupom-count');
+    if (countEl) countEl.textContent = itens.length === 1 ? '1 item' : `${itens.length} itens`;
+
     document.getElementById('total-itens').textContent    = itens.length;
     document.getElementById('total-desconto').textContent = fmt.moeda(descontoVenda);
 
+    // Card do último item lançado (coluna esquerda).
     const ult = ultimo();
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    set('last-nome',  ult ? ult.descricao : '—');
+    set('last-qtd',   ult ? fmt.qtd(ult.quantidade)      : '0,00');
+    set('last-preco', ult ? fmt.num(ult.preco_unitario)  : '0,00');
+    set('last-valor', ult ? fmt.num(ult.subtotal)        : '0,00');
+
     const ultEl = document.getElementById('ultimo-item-desc');
     if (ultEl) ultEl.textContent = ult ? `${ult.descricao} — ${fmt.moeda(ult.subtotal)}` : '—';
 }

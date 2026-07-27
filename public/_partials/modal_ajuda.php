@@ -15,20 +15,19 @@
                 <section>
                     <h3>Frente de Caixa</h3>
                     <dl>
-                        <dt><kbd>F1</kbd></dt>           <dd>Consulta de produto</dd>
-                        <dt><kbd>F2</kbd></dt>           <dd>Calculadora</dd>
-                        <dt><kbd>F3</kbd></dt>           <dd>Carga de produtos do ERP</dd>
-                        <dt><kbd>F4</kbd></dt>           <dd>Cancelar item selecionado</dd>
-                        <dt><kbd>F5</kbd></dt>           <dd>Cancelar venda inteira</dd>
-                        <dt><kbd>F6</kbd></dt>           <dd>Aplicar desconto</dd>
+                        <dt><kbd>F1</kbd></dt>           <dd>Atalhos de teclado (esta janela)</dd>
+                        <dt><kbd>F2</kbd></dt>           <dd>Abrir / fechar menu de funções</dd>
+                        <dt><kbd>F3</kbd></dt>           <dd>Consulta de preço / produto</dd>
+                        <dt><kbd>F4</kbd></dt>           <dd>Pagamento (finalizar venda)</dd>
+                        <dt><kbd>F5</kbd></dt>           <dd>Abrir caixa</dd>
+                        <dt><kbd>F6</kbd></dt>           <dd>Fechar caixa</dd>
                         <dt><kbd>F7</kbd></dt>           <dd>Sangria (retirada de dinheiro)</dd>
-                        <dt><kbd>F8</kbd></dt>           <dd>Reforço (entrada de dinheiro)</dd>
-                        <dt><kbd>F9</kbd></dt>           <dd>Finalizar venda / pagamento</dd>
-                        <dt><kbd>F10</kbd></dt>          <dd>Transmitir cupom fiscal</dd>
-                        <dt><kbd>F11</kbd></dt>          <dd>Fechar caixa <small>(pode ser capturado pelo SO em alguns Linux — se não responder use F12 ou Ctrl+E)</small></dd>
-                        <dt><kbd>F12</kbd></dt>          <dd>Encerrar (fecha caixa + logout)</dd>
-                        <dt><kbd>Ctrl</kbd>+<kbd>E</kbd></dt> <dd>Encerrar caixa <small>(alternativa ao F11/F12)</small></dd>
-                        <dt><kbd>Enter</kbd></dt>        <dd>Adicionar item bipado / digitado</dd>
+                        <dt><kbd>F8</kbd></dt>           <dd>Suprimento / reforço (entrada de dinheiro)</dd>
+                        <dt><kbd>F9</kbd></dt>           <dd>Cancelar item selecionado</dd>
+                        <dt><kbd>F10</kbd></dt>          <dd>Cancelar cupom (venda inteira)</dd>
+                        <dt><kbd>F12</kbd></dt>          <dd>Calculadora</dd>
+                        <dt><kbd>Ctrl</kbd>+<kbd>E</kbd></dt> <dd>Encerrar caixa <small>(fecha caixa + logout)</small></dd>
+                        <dt><kbd>Enter</kbd></dt>        <dd>Lançar item bipado / digitado <small>(aceita <code>3*1001</code>)</small></dd>
                     </dl>
                 </section>
 
@@ -37,6 +36,7 @@
                     <dl>
                         <dt><kbd>Ctrl</kbd>+<kbd>H</kbd></dt>  <dd>Abrir esta ajuda</dd>
                         <dt><kbd>Ctrl</kbd>+<kbd>M</kbd></dt>  <dd>Bipa somente comanda</dd>
+                        <dt><kbd>Ctrl</kbd>+<kbd>D</kbd></dt>  <dd>Aplicar desconto</dd>
                         <dt><kbd>Ctrl</kbd>+<kbd>R</kbd></dt>  <dd>Reiniciar caixa (troca de operador, mantém o caixa aberto)</dd>
                         <dt><kbd>Ctrl</kbd>+<kbd>O</kbd></dt>          <dd>Sincronizar operadores com o ERP <small>(senha admin)</small></dd>
                         <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd></dt> <dd>Alterar a senha do administrador</dd>

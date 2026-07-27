@@ -921,18 +921,34 @@ if (!emSplash) {
     // ---------- Frente de caixa ----------
     let ultimaVendaId = null;
     let comandaAtiva = null;   // { codigo, descricao } — preenchida ao bipar uma comanda
+    let qtdPendente  = null;   // multiplicador armado por "*2" — vale no próximo produto
 
     const buscaInput = document.getElementById('busca-produto');
     const qtdInput   = document.getElementById('qtd');
 
     function pintarComandaAtiva() {
-        // Indica visualmente que o carrinho atual veio de uma comanda.
-        const label = document.querySelector('.descricao-area > label');
-        if (!label) return;
-        if (comandaAtiva) {
-            label.innerHTML = `Descrição <span class="badge-comanda">Comanda ${escapar(comandaAtiva.codigo)}${comandaAtiva.descricao ? ' — ' + escapar(comandaAtiva.descricao) : ''}</span>`;
-        } else {
-            label.textContent = 'Descrição';
+        // Recompõe o rótulo do campo com os badges de comanda e de quantidade
+        // armada, e realça/orienta o input quando há multiplicador pendente.
+        // (Nome mantido: já é chamado em vários pontos; agora também reflete o
+        // multiplicador "*2".)
+        const label = document.querySelector('.entrada-campo > label');
+        if (label) {
+            let html = 'Código do produto';
+            if (comandaAtiva) {
+                html += ` <span class="badge-comanda">Comanda ${escapar(comandaAtiva.codigo)}${comandaAtiva.descricao ? ' — ' + escapar(comandaAtiva.descricao) : ''}</span>`;
+            }
+            if (qtdPendente != null) {
+                html += ` <span class="badge-qtd">× ${escapar(fmt.qtd(qtdPendente))}</span>`;
+            }
+            label.innerHTML = html;
+        }
+        // Realça o input quando há multiplicador armado — exceto no modo
+        // comanda-only, que tem placeholder próprio.
+        if (buscaInput && !modoComandaOnly) {
+            buscaInput.classList.toggle('modo-qtd', qtdPendente != null);
+            buscaInput.placeholder = qtdPendente != null
+                ? `× ${fmt.qtd(qtdPendente)} — bipe ou digite o produto para multiplicar`
+                : PLACEHOLDER_PADRAO;
         }
     }
 
@@ -942,7 +958,7 @@ if (!emSplash) {
     // fallback pra produto. Resolve conflito quando código de comanda e EAN
     // de produto coincidem. Sai automaticamente após bipar com sucesso ou
     // ao pressionar Esc/Ctrl+H novamente.
-    const PLACEHOLDER_PADRAO = 'Bipe o código de barras ou digite o código do produto e pressione ENTER';
+    const PLACEHOLDER_PADRAO = 'Bipe o produto ou digite o código + ENTER  ·  para multiplicar: digite *2 e bipe o produto';
     const PLACEHOLDER_COMANDA = '🧾 MODO COMANDA — bipe a comanda (Ctrl+M ou Esc para sair)';
     let modoComandaOnly = false;
     function pintarModoComanda() {
@@ -1013,9 +1029,39 @@ if (!emSplash) {
         }
         if (e.key !== 'Enter') return;
         e.preventDefault();
-        const valor = buscaInput.value.trim();
+        let valor = buscaInput.value.trim();
         if (!valor) return;
-        const qtd = Number(qtdInput.value) || 1;
+
+        // (Multiplicador armado) "*2", "2*", "x2" SOZINHO — sem código — arma a
+        // quantidade do PRÓXIMO produto. Feito pro leitor de código de barras:
+        // o leitor manda o código + Enter, então a quantidade tem que vir ANTES
+        // ("*2" [Enter] → bipe o produto → entra ×2). Sem armar, entra ×1.
+        // "*" ou "*0" sozinho cancela e volta pra ×1. Não vale no modo comanda.
+        if (!modoComandaOnly) {
+            const mArma = valor.match(/^[*xX]\s*([\d.,]*)$/) || valor.match(/^([\d.,]+)\s*[*xX]$/);
+            if (mArma) {
+                const n = parseNumBR(mArma[1] || '');
+                qtdPendente = (n && n > 0) ? n : null;
+                pintarComandaAtiva();
+                if (qtdPendente != null) {
+                    toast(`Multiplicador ×${fmt.qtd(qtdPendente)} — bipe o produto`, 'aviso', 2500);
+                }
+                buscaInput.value = '';
+                buscaInput.focus();
+                return;
+            }
+        }
+
+        // Aceita "quantidade*código" (ou "x") — ex.: 3*1001, 2,5x1008. Sem o
+        // separador, usa o campo oculto #qtd (padrão 1).
+        let qtd = Number(qtdInput.value) || 1;
+        const mQtd = valor.match(/^([\d.,]+)\s*[*xX]\s*(.+)$/);
+        if (mQtd) {
+            qtd  = parseNumBR(mQtd[1]) || 1;
+            valor = mQtd[2].trim();
+        }
+        // Multiplicador armado por "*2" vence o padrão/campo oculto.
+        if (qtdPendente != null) qtd = qtdPendente;
 
         // Modo comanda-only (Ctrl+M ativo): só tenta como comanda, sem
         // fallback de produto. Se não achar, mostra erro específico.
@@ -1035,8 +1081,10 @@ if (!emSplash) {
 
         // Comportamento padrão: tenta comanda primeiro, cai pra produto.
         if (await tentarCarregarComanda(valor)) {
+            qtdPendente = null;
             buscaInput.value = '';
             qtdInput.value = 1;
+            pintarComandaAtiva();
             buscaInput.focus();
             return;
         }
@@ -1044,8 +1092,10 @@ if (!emSplash) {
         try {
             const r = await api.buscarProduto(valor);
             carrinho.adicionar(r.produto, qtd);
+            qtdPendente = null;          // consome o multiplicador armado
             buscaInput.value = '';
             qtdInput.value = 1;
+            pintarComandaAtiva();        // limpa badge/realce do multiplicador
             buscaInput.focus();
         } catch (err) {
             toast(err.message, 'erro');
@@ -1053,31 +1103,138 @@ if (!emSplash) {
         }
     });
 
-    document.addEventListener('click', (e) => {
-        if (modal.aberto()) return;
-        if (e.target.matches('input, button, .atalho, .atalho *')) return;
-        buscaInput?.focus();
+    // ============================================================
+    // MENU DE FUNÇÕES (F2) — overlay compartilhado do novo layout.
+    // Cada item chama uma função JÁ existente da frente de caixa.
+    // Os botões de atalho rápido (coluna esquerda) e o botão de
+    // pagamento também usam data-menu, então um único dispatcher trata
+    // todos eles.
+    // ============================================================
+    const modalMenu = document.getElementById('modal-menu');
+    function menuAberto() { return modalMenu && !modalMenu.hidden; }
+    function abrirMenu()  { if (!modalMenu) return; modal.fecharTodos(); modalMenu.hidden = false; }
+    function fecharMenu() { if (modalMenu) modalMenu.hidden = true; }
+    function toggleMenu() { menuAberto() ? fecharMenu() : abrirMenu(); }
+    document.getElementById('btn-menu')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleMenu();
     });
 
-    const ACOES = {
-        consulta:        abrirConsulta,
-        calculadora:     () => { modal.abrir('modal-calc'); calcReset(); },
-        carga:           cargaProdutos,
-        'cancelar-item': cancelarItem,
-        'cancelar-venda':cancelarVenda,
-        desconto:        () => modal.abrir('modal-desconto'),
-        sangria:         () => abrirMovimento('sangria'),
-        reforco:         () => abrirMovimento('reforco'),
-        finalizar:       abrirPagamento,
-        cupom:           transmitirCupom,
-        'fechar-caixa':  abrirFechamento,
-    };
+    // ----- Identificar cliente (CPF) — client-side (o backend ainda não
+    // persiste CPF na venda; mostramos no cabeçalho do cupom). -----
+    let cpfCliente = null;
+    function pintarCpf() {
+        const el = document.getElementById('cupom-cpf');
+        if (el) el.textContent = cpfCliente || 'Não informado';
+    }
+    function abrirCpf() {
+        const i = document.getElementById('cpf-input');
+        if (i) i.value = cpfCliente || '';
+        modal.abrir('modal-cpf');
+    }
+    document.getElementById('cpf-confirmar')?.addEventListener('click', () => {
+        const v = document.getElementById('cpf-input').value.trim();
+        cpfCliente = v || null;
+        pintarCpf();
+        modal.fechar('modal-cpf');
+        buscaInput?.focus();
+        if (v) toast('Cliente identificado: ' + v, 'sucesso');
+    });
+    document.getElementById('cpf-sem')?.addEventListener('click', () => {
+        cpfCliente = null;
+        pintarCpf();
+        modal.fechar('modal-cpf');
+        buscaInput?.focus();
+    });
+    document.getElementById('cpf-input')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            document.getElementById('cpf-confirmar').click();
+        }
+    });
 
-    document.querySelectorAll('.atalho').forEach(btn => {
-        btn.addEventListener('click', () => {
-            if (btn.disabled) return;
-            ACOES[btn.dataset.acao]?.();
+    // ----- Último cupom / reimpressão (snapshot da última venda) -----
+    let ultimaVendaSnap = null;
+    function abrirUltimoCupom() {
+        const box = document.getElementById('ultimo-conteudo');
+        if (!box) return;
+        if (!ultimaVendaSnap) {
+            box.innerHTML = '<p class="ultimo-vazio">Nenhuma venda finalizada nesta sessão.</p>';
+        } else {
+            const linhas = ultimaVendaSnap.itens.map(i =>
+                `<div class="ultimo-linha"><span>${escapar(i.descricao)}</span><span>${fmt.moeda(i.subtotal)}</span></div>`
+            ).join('');
+            box.innerHTML = `
+                <div class="ultimo-recibo">
+                    ${linhas}
+                    <div class="ultimo-total"><span>TOTAL</span><span>${fmt.moeda(ultimaVendaSnap.total)}</span></div>
+                </div>
+                <button type="button" class="btn-primario grande" id="btn-reimprimir-cupom">Reimprimir cupom</button>`;
+            box.querySelector('#btn-reimprimir-cupom')?.addEventListener('click', () => {
+                modal.fechar('modal-ultimo');
+                transmitirCupom();
+            });
+        }
+        modal.abrir('modal-ultimo');
+    }
+
+    // ----- Relatório de vendas da sessão -----
+    async function abrirRelatorio() {
+        const stop = loading('Carregando relatório da sessão…');
+        try {
+            const r = await api.caixaStatus();
+            const t = r.totais || {};
+            toast(
+                `Vendas: ${fmt.moeda(t.vendas_total || 0)} · ` +
+                `Reforços: ${fmt.moeda(t.reforco || 0)} · ` +
+                `Sangrias: ${fmt.moeda(t.sangria || 0)}`,
+                'sucesso', 7000);
+        } catch (err) {
+            toast('Falha ao carregar relatório: ' + err.message, 'erro', 6000);
+        } finally { stop(); }
+    }
+
+    // Dispatcher único para todos os [data-menu].
+    const MENU_ACOES = {
+        'abrir-caixa':       () => toast('O caixa já está aberto.', 'aviso'),
+        'fechar-caixa':      () => abrirFechamento(),
+        'pagamento':         () => abrirPagamento(),
+        'consulta':          () => abrirConsulta(),
+        'consultar-produto': () => abrirConsulta(),
+        'cancelar-item':     () => cancelarItem(),
+        'cancelar-cupom':    () => cancelarVenda(),
+        'sangria':           () => abrirMovimento('sangria'),
+        'suprimento':        () => abrirMovimento('reforco'),
+        'cpf':               () => abrirCpf(),
+        'ultimo-cupom':      () => abrirUltimoCupom(),
+        'reimprimir':        () => transmitirCupom(),
+        'calculadora':       () => { modal.abrir('modal-calc'); calcReset(); },
+        'desconto':          () => modal.abrir('modal-desconto'),
+        'troca':             () => toast('Troca / devolução — procure o supervisor.', 'aviso'),
+        'relatorio':         () => abrirRelatorio(),
+        'gaveta':            () => toast('Gaveta aberta.', 'sucesso'),
+        'atalhos':           () => abrirAjuda(),
+        'operadores':        () => exigirAdmin('Cadastro de operadores', abrirOperadores),
+        'config':            () => exigirAdmin('Configurações da integração', abrirConfigIntegracao),
+        'reiniciar-caixa':   () => reiniciarCaixa(),
+        'sistema':           () => modal.abrir('modal-sistema'),
+    };
+    function dispatchMenu(key) {
+        fecharMenu();
+        MENU_ACOES[key]?.();
+    }
+    document.querySelectorAll('[data-menu]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            dispatchMenu(btn.dataset.menu);
         });
+    });
+
+    document.addEventListener('click', (e) => {
+        if (modal.aberto()) return;
+        if (e.target.matches('input, button, [data-menu], [data-menu] *')) return;
+        buscaInput?.focus();
     });
 
     document.addEventListener('keydown', (e) => {
@@ -1135,22 +1292,39 @@ if (!emSplash) {
                 abrirFechamento();
                 return;
             }
+            if (k === 'd') {                // Ctrl+D — Aplicar desconto. Usa
+                // Ctrl+letra (confiável) porque o F11 é engolido pelo
+                // navegador/WM neste kiosk. Fora do modal de pagamento não há
+                // conflito (lá o Ctrl+D já foi tratado e deu return acima).
+                e.preventDefault();
+                modal.abrir('modal-desconto');
+                return;
+            }
             // Ctrl+H, Ctrl+M e Ctrl+, são tratados pelos handlers globais
             // (no topo do app.js, fora do bloco !emSplash).
         }
 
-        // ----- Atalhos F1–F12 -------------------------------------------
-        const teclas = {
-            'F1':'consulta','F2':'calculadora','F3':'carga','F4':'cancelar-item',
-            'F5':'cancelar-venda','F6':'desconto','F7':'sangria','F8':'reforco',
-            'F9':'finalizar','F10':'cupom','F11':'fechar-caixa','F12':'fechar-caixa',
+        // ----- F2 abre/fecha o menu de funções -----
+        if (e.key === 'F2') { e.preventDefault(); toggleMenu(); return; }
+
+        // ----- Atalhos F1–F12 (esquema do handoff de design) -----
+        const teclasFn = {
+            F1:  abrirAjuda,
+            F3:  abrirConsulta,
+            F4:  abrirPagamento,
+            F5:  () => toast('O caixa já está aberto.', 'aviso'),
+            F6:  abrirFechamento,
+            F7:  () => abrirMovimento('sangria'),
+            F8:  () => abrirMovimento('reforco'),
+            F9:  cancelarItem,
+            F10: cancelarVenda,
+            F12: () => { modal.abrir('modal-calc'); calcReset(); },
         };
-        const acao = teclas[e.key];
-        if (!acao) return;
+        const fn = teclasFn[e.key];
+        if (!fn) return;
         e.preventDefault();
-        const btn = document.querySelector(`.atalho[data-acao="${acao}"]`);
-        if (btn?.disabled) return;
-        ACOES[acao]?.();
+        fecharMenu();
+        fn();
     });
 
     // Firefox dispara o fullscreen do F11 no keyup, ignorando o preventDefault
@@ -1280,6 +1454,8 @@ if (!emSplash) {
         if (!ok) return;
         carrinho.limpar();
         ultimaVendaId = null;
+        cpfCliente = null;
+        pintarCpf();
         if (comandaAtiva) { comandaAtiva = null; pintarComandaAtiva(); }
         atualizarBotaoCupom();
         toast('Venda cancelada', 'aviso');
@@ -1288,8 +1464,7 @@ if (!emSplash) {
 
     // ----- F6 Desconto -----
     function aplicarDesconto() {
-        const tipo = document.querySelector('input[name="desc-tipo"]:checked').value;
-        const valor = Number(document.getElementById('desc-valor').value) || 0;
+        const { tipo, valor } = parseDesconto(document.getElementById('desc-valor').value);
         carrinho.aplicarDesconto(valor, tipo);
         modal.fechar('modal-desconto');
         toast('Desconto aplicado', 'sucesso');
@@ -1376,6 +1551,8 @@ if (!emSplash) {
         const falta = pagFalta();
         const troco = pagTroco();
 
+        document.getElementById('pag-subtotal').textContent       = fmt.moeda(carrinho.subtotal());
+        document.getElementById('pag-desconto-val').textContent   = '− ' + fmt.moeda(carrinho.desconto());
         document.getElementById('pag-total').textContent          = fmt.moeda(total);
         document.getElementById('pag-recebido-total').textContent = fmt.moeda(recebido);
         document.getElementById('pag-falta').textContent          = fmt.moeda(falta);
@@ -1415,9 +1592,25 @@ if (!emSplash) {
         formaAtual = null;
         document.getElementById('pag-entrada').hidden = true;
         document.querySelectorAll('.forma').forEach(b => b.classList.remove('selecionada'));
+        // Campo de desconto: mostra o desconto atual (0 se não houver). Reflete
+        // o que já tiver sido aplicado (via Ctrl+D) e permite editar aqui.
+        const inpDesc = document.getElementById('pag-desconto');
+        if (inpDesc) inpDesc.value = carrinho.desconto() > 0 ? fmt.num(carrinho.desconto()) : '0';
         repintarPagamento();
         modal.abrir('modal-pagamento');
     }
+
+    // Desconto editável dentro do F4: recalcula o total ao vivo. Sem símbolo
+    // (ou com "$") = valor em R$; com "%" = percentual. Vazio = 0.
+    function aplicarDescontoPagamento() {
+        const { tipo, valor } = parseDesconto(document.getElementById('pag-desconto').value);
+        carrinho.aplicarDesconto(valor, tipo);
+        repintarPagamento();
+    }
+    document.getElementById('pag-desconto')?.addEventListener('input', aplicarDescontoPagamento);
+    document.getElementById('pag-desconto')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); aplicarDescontoPagamento(); }
+    });
 
     function selecionarForma(forma) {
         formaAtual = forma;
@@ -1500,15 +1693,24 @@ if (!emSplash) {
             valor_recebido:  pagRecebido(),
             valor_troco:     pagTroco(),
             comanda_codigo:  comandaAtiva?.codigo || null,
+            cpf_cliente:     cpfCliente,
         };
 
         const stop = loading('Finalizando venda…');
         try {
             const r = await api.finalizarVenda(payload);
             ultimaVendaId = r.venda_id;
+            // Guarda o cupom para "Último cupom / Reimprimir" no menu.
+            ultimaVendaSnap = {
+                itens: snap.itens,
+                total: snap.valor_total,
+                numero: r.numero_pedido ?? ('#' + r.venda_id),
+            };
             atualizarBotaoCupom();
             modal.fechar('modal-pagamento');
             carrinho.limpar();
+            cpfCliente = null;
+            pintarCpf();
             if (comandaAtiva) {
                 toast(`Comanda ${comandaAtiva.codigo} baixada`, 'sucesso', 3500);
                 comandaAtiva = null;
@@ -1642,7 +1844,24 @@ if (!emSplash) {
     });
 }
 
-// ---------- Helper compartilhado ----------
+// ---------- Helpers compartilhados ----------
+// Converte string em número aceitando formato pt-BR ("2,5" → 2.5) e milhar.
+function parseNumBR(s) {
+    const n = parseFloat(String(s).replace(/\./g, '').replace(',', '.'));
+    return isNaN(n) ? 0 : n;
+}
+
+// Interpreta um texto de desconto pelo símbolo (sem checkbox de tipo):
+//   contém "%"  → percentual (ex.: "10%" ou "%10" → 10%)
+//   senão        → valor em R$ (ex.: "$5", "R$5" ou "5" → R$ 5)
+// Retorna { tipo: 'valor'|'percentual', valor: Number }.
+function parseDesconto(str) {
+    const s = String(str ?? '');
+    const tipo = s.includes('%') ? 'percentual' : 'valor';
+    const valor = parseNumBR(s.replace(/[%$rR\s]/g, ''));
+    return { tipo, valor };
+}
+
 function escapar(s) {
     return String(s ?? '').replace(/[<>&"']/g, c => ({
         '<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;','\'':'&#39;'

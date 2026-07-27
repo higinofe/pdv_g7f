@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  body { margin:0; background:#DDE3EA; font-family:'IBM Plex Sans',sans-serif; }
+  a { color:#16407C; } a:hover { color:#0E2C57; }
+  input { font-family:inherit; }
+  input:focus { outline:2px solid #16407C; outline-offset:-1px; }
+  @keyframes fadeUp { from { opacity:0; transform:translateY(10px);} to { opacity:1; transform:translateY(0);} }
+  @keyframes fadeIn { from { opacity:0;} to { opacity:1;} }
+</style>
+</helmet>
+
+<section style="padding:40px; display:flex; flex-direction:column; gap:24px;">
+  <div style="display:flex; align-items:baseline; gap:16px;">
+    <div style="font-size:22px; font-weight:700; color:#0E2C57;">G7F PDV — 2 opções de layout</div>
+    <div style="font-size:14px; color:#5B6B7E;">Protótipo funcional · digite um código (ex.: 1001, 1002… ou 3*1001) e Enter · F2 abre o menu · F1 atalhos</div>
+  </div>
+
+  <div style="display:flex; gap:48px; align-items:flex-start; flex-wrap:wrap;">
+
+    <!-- ============ OPTION A ============ -->
+    <div id="1a" style="display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <div style="background:#16407C; color:#fff; font-weight:700; font-size:13px; padding:3px 10px; border-radius:6px;">1a</div>
+        <div style="font-size:15px; font-weight:600; color:#33445A;">Clássico refinado — mesma estrutura do Arius, estilo modernizado</div>
+      </div>
+
+      <div data-screen-label="PDV Opção A" style="width:1366px; height:768px; background:#F4F6F9; border-radius:12px; box-shadow:0 12px 40px rgba(14,44,87,.18); overflow:hidden; display:flex; flex-direction:column; position:relative;">
+
+        <!-- top bar -->
+        <div style="height:64px; background:#FFFFFF; border-bottom:1px solid #E2E8F0; display:flex; align-items:center; padding:0 24px; gap:16px; flex-shrink:0;">
+          <div style="width:38px; height:38px; background:#16407C; border-radius:9px; display:grid; place-items:center; color:#fff; font-weight:700; font-size:15px; letter-spacing:.5px;">G7</div>
+          <div style="display:flex; flex-direction:column;">
+            <div style="font-size:18px; font-weight:700; color:#0E2C57; line-height:1;">G7F <span style="color:#F59E0B;">PDV</span></div>
+            <div style="font-size:11px; color:#7A8AA0; letter-spacing:.4px;">FRENTE DE CAIXA</div>
+          </div>
+          <div style="flex:1;"></div>
+          <sc-if value="{{ caixaAberto }}" hint-placeholder-val="{{ false }}">
+            <div style="display:flex; align-items:center; gap:8px; background:#E7F5EE; color:#1F8A5B; font-size:13px; font-weight:600; padding:7px 14px; border-radius:99px;"><span style="width:8px; height:8px; border-radius:50%; background:#1F8A5B; display:inline-block;"></span>Caixa aberto</div>
+          </sc-if>
+          <sc-if value="{{ caixaFechado }}" hint-placeholder-val="{{ true }}">
+            <div style="display:flex; align-items:center; gap:8px; background:#FDEEEC; color:#C0392B; font-size:13px; font-weight:600; padding:7px 14px; border-radius:99px;"><span style="width:8px; height:8px; border-radius:50%; background:#C0392B; display:inline-block;"></span>Caixa fechado</div>
+          </sc-if>
+          <div style="font-size:13px; color:#5B6B7E; border-left:1px solid #E2E8F0; padding-left:16px;">Operador: <b style="color:#33445A;">Caixa 01</b></div>
+          <button onClick="{{ toggleMenu }}" style="display:flex; align-items:center; gap:10px; background:#16407C; color:#fff; border:none; border-radius:9px; padding:11px 18px; font-size:14px; font-weight:600; cursor:pointer;" style-hover="background:#0E2C57;">
+            <span style="display:flex; flex-direction:column; gap:3px;"><span style="width:16px; height:2px; background:#fff; border-radius:2px;"></span><span style="width:16px; height:2px; background:#fff; border-radius:2px;"></span><span style="width:16px; height:2px; background:#fff; border-radius:2px;"></span></span>
+            Menu <span style="background:rgba(255,255,255,.18); border-radius:5px; padding:2px 7px; font-size:11px; font-family:'IBM Plex Mono',monospace;">F2</span>
+          </button>
+        </div>
+
+        <!-- body -->
+        <div style="flex:1; display:flex; flex-direction:column; padding:20px 24px 0; gap:14px; min-height:0;">
+
+          <!-- descrição -->
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            <div style="font-size:12px; font-weight:600; color:#5B6B7E; letter-spacing:.6px; text-transform:uppercase;">Descrição</div>
+            <div style="height:58px; background:#FFFFFF; border:1px solid #D6DEE8; border-radius:10px; display:flex; align-items:center; padding:0 20px; font-size:26px; font-weight:600; color:#0E2C57;">{{ lastNome }}</div>
+          </div>
+
+          <!-- qtd x preço = valor -->
+          <div style="display:grid; grid-template-columns:1fr 34px 1fr 34px 1.2fr; align-items:end; gap:12px;">
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              <div style="font-size:12px; font-weight:600; color:#5B6B7E; letter-spacing:.6px; text-transform:uppercase;">Quantidade / Kg</div>
+              <div style="height:52px; background:#FFFFFF; border:1px solid #D6DEE8; border-radius:10px; display:flex; align-items:center; justify-content:flex-end; padding:0 18px; font-size:24px; font-family:'IBM Plex Mono',monospace; font-weight:600; color:#33445A;">{{ lastQtd }}</div>
+            </div>
+            <div style="text-align:center; font-size:22px; font-weight:700; color:#7A8AA0; padding-bottom:12px;">×</div>
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              <div style="font-size:12px; font-weight:600; color:#5B6B7E; letter-spacing:.6px; text-transform:uppercase;">Preço Unitário / Kg</div>
+              <div style="height:52px; background:#FFFFFF; border:1px solid #D6DEE8; border-radius:10px; display:flex; align-items:center; justify-content:flex-end; padding:0 18px; font-size:24px; font-family:'IBM Plex Mono',monospace; font-weight:600; color:#33445A;">{{ lastPreco }}</div>
+            </div>
+            <div style="text-align:center; font-size:22px; font-weight:700; color:#7A8AA0; padding-bottom:12px;">=</div>
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              <div style="font-size:12px; font-weight:600; color:#5B6B7E; letter-spacing:.6px; text-transform:uppercase;">Valor / R$</div>
+              <div style="height:52px; background:#EAF1FA; border:1px solid #B9CCE4; border-radius:10px; display:flex; align-items:center; justify-content:flex-end; padding:0 18px; font-size:24px; font-family:'IBM Plex Mono',monospace; font-weight:700; color:#16407C;">{{ lastValor }}</div>
+            </div>
+          </div>
+
+          <!-- table + right panel -->
+          <div style="flex:1; display:grid; grid-template-columns:1fr 320px; gap:16px; min-height:0;">
+            <div style="display:flex; flex-direction:column; background:#FFFFFF; border:1px solid #D6DEE8; border-radius:10px; overflow:hidden; min-height:0;">
+              <div style="display:grid; grid-template-columns:64px 1fr 110px 130px 130px; background:#F6B93B; color:#4A3403; font-size:12px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; padding:10px 14px; gap:8px;">
+                <div>Seq</div><div>Descrição</div><div style="text-align:right;">Qtd/Kg</div><div style="text-align:right;">Preço R$/Kg</div><div style="text-align:right;">Subtotal R$</div>
+              </div>
+              <div style="flex:1; overflow-y:auto; min-height:0;">
+                <sc-if value="{{ vazio }}" hint-placeholder-val="{{ true }}">
+                  <div style="padding:40px 20px; text-align:center; color:#9AA8BA; font-size:15px;">Nenhum item lançado. Digite o código do produto abaixo e pressione Enter.</div>
+                </sc-if>
+                <sc-for list="{{ items }}" as="it" hint-placeholder-count="0">
+                  <div style="display:grid; grid-template-columns:64px 1fr 110px 130px 130px; padding:11px 14px; gap:8px; font-size:15px; color:#33445A; border-bottom:1px solid #EEF2F7; animation:fadeUp .2s ease;">
+                    <div style="font-family:'IBM Plex Mono',monospace; color:#7A8AA0;">{{ it.seqFmt }}</div>
+                    <div style="font-weight:600;">{{ it.nome }}</div>
+                    <div style="text-align:right; font-family:'IBM Plex Mono',monospace;">{{ it.qtdFmt }}</div>
+                    <div style="text-align:right; font-family:'IBM Plex Mono',monospace;">{{ it.precoFmt }}</div>
+                    <div style="text-align:right; font-family:'IBM Plex Mono',monospace; font-weight:600;">{{ it.subFmt }}</div>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
+
+            <div style="display:flex; flex-direction:column; gap:12px; min-height:0;">
+              <div style="background:#0E2C57; border-radius:10px; padding:18px 20px; color:#fff;">
+                <div style="font-size:12px; font-weight:600; letter-spacing:.8px; text-transform:uppercase; color:#9FB6D6;">Total Cupom R$</div>
+                <div style="font-size:44px; font-weight:700; font-family:'IBM Plex Mono',monospace; line-height:1.2;">{{ totalFmt }}</div>
+                <div style="font-size:13px; color:#9FB6D6; margin-top:4px;">{{ itemCountLabel }}</div>
+              </div>
+              <div style="background:#FFFFFF; border:1px solid #D6DEE8; border-radius:10px; padding:14px 16px; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                <div style="font-size:13px; color:#5B6B7E;">Cliente (CPF)</div>
+                <div style="font-size:14px; font-weight:600; color:#0E2C57; font-family:'IBM Plex Mono',monospace;">{{ cpfLabel }}</div>
+              </div>
+              <button onClick="{{ abrirPagamento }}" style="background:#1F8A5B; color:#fff; border:none; border-radius:10px; padding:16px; font-size:17px; font-weight:700; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:10px;" style-hover="background:#166B46;">Pagamento <span style="background:rgba(255,255,255,.18); border-radius:5px; padding:2px 8px; font-size:12px; font-family:'IBM Plex Mono',monospace;">F4</span></button>
+              <button onClick="{{ abrirCancelItem }}" style="background:#FFFFFF; color:#C0392B; border:1px solid #E7C4C0; border-radius:10px; padding:12px; font-size:14px; font-weight:600; cursor:pointer;" style-hover="background:#FDEEEC;">Cancelar item <span style="font-family:'IBM Plex Mono',monospace; font-size:11px; opacity:.7;">F9</span></button>
+            </div>
+          </div>
+
+          <!-- code entry -->
+          <div style="display:flex; gap:12px; padding-bottom:16px;">
+            <div style="flex:1; display:flex; align-items:center; background:#0E2C57; border-radius:10px; padding:0 18px; gap:14px;">
+              <div style="color:#F6B93B; font-size:20px; font-family:'IBM Plex Mono',monospace; font-weight:700;">›</div>
+              <input value="{{ input }}" onChange="{{ onInput }}" onKeyDown="{{ onEntryKey }}" placeholder="Código do produto ou quantidade*código  (ex.: 1001 · 3*1002)" style="flex:1; background:transparent; border:none; color:#fff; font-size:19px; font-family:'IBM Plex Mono',monospace; height:56px; outline:none;" />
+              <div style="color:#6E86A8; font-size:12px;">ENTER lança</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- footer -->
+        <div style="height:34px; background:#E7ECF2; border-top:1px solid #D6DEE8; display:flex; align-items:center; gap:24px; padding:0 24px; font-size:12px; color:#5B6B7E; flex-shrink:0;">
+          <div>ECF: <b style="color:#33445A;">001</b></div>
+          <div>STATUS: <b style="color:#33445A;">{{ statusLabel }}</b></div>
+          <div style="flex:1;"></div>
+          <div>F1 Atalhos · F2 Menu · F3 Consulta preço · F4 Pagamento</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ OPTION B ============ -->
+    <div id="1b" style="display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <div style="background:#16407C; color:#fff; font-weight:700; font-size:13px; padding:3px 10px; border-radius:6px;">1b</div>
+        <div style="font-size:15px; font-weight:600; color:#33445A;">Split moderno — lançamento à esquerda, cupom à direita</div>
+      </div>
+
+      <div data-screen-label="PDV Opção B" style="width:1366px; height:768px; background:#F4F6F9; border-radius:12px; box-shadow:0 12px 40px rgba(14,44,87,.18); overflow:hidden; display:flex; flex-direction:column; position:relative;">
+
+        <!-- top bar -->
+        <div style="height:56px; background:#0E2C57; display:flex; align-items:center; padding:0 20px; gap:14px; flex-shrink:0;">
+          <div style="width:32px; height:32px; background:#F6B93B; border-radius:8px; display:grid; place-items:center; color:#0E2C57; font-weight:700; font-size:13px;">G7</div>
+          <div style="font-size:16px; font-weight:700; color:#fff;">G7F <span style="color:#F6B93B;">PDV</span></div>
+          <div style="width:1px; height:24px; background:rgba(255,255,255,.15);"></div>
+          <div style="font-size:13px; color:#9FB6D6;">PDV 001 · Operador <b style="color:#fff;">Caixa 01</b></div>
+          <div style="flex:1;"></div>
+          <sc-if value="{{ caixaAberto }}" hint-placeholder-val="{{ false }}">
+            <div style="display:flex; align-items:center; gap:8px; color:#7DDBA9; font-size:13px; font-weight:600;"><span style="width:8px; height:8px; border-radius:50%; background:#4ADE80; display:inline-block;"></span>Caixa aberto</div>
+          </sc-if>
+          <sc-if value="{{ caixaFechado }}" hint-placeholder-val="{{ true }}">
+            <div style="display:flex; align-items:center; gap:8px; color:#F5A9A0; font-size:13px; font-weight:600;"><span style="width:8px; height:8px; border-radius:50%; background:#F87171; display:inline-block;"></span>Caixa fechado</div>
+          </sc-if>
+          <button onClick="{{ toggleMenu }}" style="display:flex; align-items:center; gap:8px; background:rgba(255,255,255,.1); color:#fff; border:1px solid rgba(255,255,255,.2); border-radius:8px; padding:9px 14px; font-size:13px; font-weight:600; cursor:pointer;" style-hover="background:rgba(255,255,255,.2);">☰ Menu <span style="background:rgba(255,255,255,.15); border-radius:4px; padding:1px 6px; font-size:11px; font-family:'IBM Plex Mono',monospace;">F2</span></button>
+        </div>
+
+        <div style="flex:1; display:grid; grid-template-columns:1fr 440px; min-height:0;">
+          <!-- left: entry -->
+          <div style="display:flex; flex-direction:column; padding:22px 24px; gap:16px; min-height:0;">
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              <div style="font-size:12px; font-weight:600; color:#5B6B7E; letter-spacing:.6px; text-transform:uppercase;">Código do produto</div>
+              <input value="{{ input }}" onChange="{{ onInput }}" onKeyDown="{{ onEntryKey }}" placeholder="Digite o código e pressione Enter (ex.: 1001 · 3*1002)" style="height:64px; background:#FFFFFF; border:2px solid #16407C; border-radius:12px; padding:0 20px; font-size:22px; font-family:'IBM Plex Mono',monospace; color:#0E2C57;" />
+            </div>
+
+            <div style="background:#FFFFFF; border:1px solid #D6DEE8; border-radius:12px; padding:20px 22px; display:flex; flex-direction:column; gap:14px;">
+              <div style="font-size:12px; font-weight:600; color:#5B6B7E; letter-spacing:.6px; text-transform:uppercase;">Descrição</div>
+              <div style="font-size:32px; font-weight:700; color:#0E2C57; min-height:42px;">{{ lastNome }}</div>
+              <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:14px;">
+                <div style="background:#F4F6F9; border-radius:10px; padding:12px 16px;">
+                  <div style="font-size:11px; font-weight:600; color:#7A8AA0; text-transform:uppercase; letter-spacing:.5px;">Quantidade / Kg</div>
+                  <div style="font-size:26px; font-family:'IBM Plex Mono',monospace; font-weight:600; color:#33445A;">{{ lastQtd }}</div>
+                </div>
+                <div style="background:#F4F6F9; border-radius:10px; padding:12px 16px;">
+                  <div style="font-size:11px; font-weight:600; color:#7A8AA0; text-transform:uppercase; letter-spacing:.5px;">Preço Unit. / Kg</div>
+                  <div style="font-size:26px; font-family:'IBM Plex Mono',monospace; font-weight:600; color:#33445A;">{{ lastPreco }}</div>
+                </div>
+                <div style="background:#EAF1FA; border-radius:10px; padding:12px 16px;">
+                  <div style="font-size:11px; font-weight:600; color:#16407C; text-transform:uppercase; letter-spacing:.5px;">Valor / R$</div>
+                  <div style="font-size:26px; font-family:'IBM Plex Mono',monospace; font-weight:700; color:#16407C;">{{ lastValor }}</div>
+                </div>
+              </div>
+            </div>
+
+            <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:12px;">
+              <button onClick="{{ abrirConsulta }}" style="background:#FFFFFF; border:1px solid #D6DEE8; border-radius:10px; padding:14px 10px; font-size:13px; font-weight:600; color:#33445A; cursor:pointer; display:flex; flex-direction:column; gap:4px; align-items:center;" style-hover="border-color:#16407C; color:#16407C;">Consulta preço<span style="font-family:'IBM Plex Mono',monospace; font-size:11px; color:#9AA8BA;">F3</span></button>
+              <button onClick="{{ abrirCancelItem }}" style="background:#FFFFFF; border:1px solid #D6DEE8; border-radius:10px; padding:14px 10px; font-size:13px; font-weight:600; color:#33445A; cursor:pointer; display:flex; flex-direction:column; gap:4px; align-items:center;" style-hover="border-color:#C0392B; color:#C0392B;">Cancelar item<span style="font-family:'IBM Plex Mono',monospace; font-size:11px; color:#9AA8BA;">F9</span></button>
+              <button onClick="{{ abrirCpf }}" style="background:#FFFFFF; border:1px solid #D6DEE8; border-radius:10px; padding:14px 10px; font-size:13px; font-weight:600; color:#33445A; cursor:pointer; display:flex; flex-direction:column; gap:4px; align-items:center;" style-hover="border-color:#16407C; color:#16407C;">CPF cliente<span style="font-family:'IBM Plex Mono',monospace; font-size:11px; color:#9AA8BA;">F11</span></button>
+              <button onClick="{{ abrirCalc }}" style="background:#FFFFFF; border:1px solid #D6DEE8; border-radius:10px; padding:14px 10px; font-size:13px; font-weight:600; color:#33445A; cursor:pointer; display:flex; flex-direction:column; gap:4px; align-items:center;" style-hover="border-color:#16407C; color:#16407C;">Calculadora<span style="font-family:'IBM Plex Mono',monospace; font-size:11px; color:#9AA8BA;">F12</span></button>
+            </div>
+
+            <div style="flex:1;"></div>
+            <div style="font-size:12px; color:#7A8AA0;">ECF: <b style="color:#33445A;">001</b> · STATUS: <b style="color:#33445A;">{{ statusLabel }}</b></div>
+          </div>
+
+          <!-- right: cupom -->
+          <div style="background:#FFFFFF; border-left:1px solid #D6DEE8; display:flex; flex-direction:column; min-height:0;">
+            <div style="padding:16px 20px; border-bottom:1px solid #EEF2F7; display:flex; align-items:center; justify-content:space-between;">
+              <div style="font-size:14px; font-weight:700; color:#0E2C57;">Cupom atual</div>
+              <div style="font-size:12px; color:#7A8AA0;">{{ itemCountLabel }} · {{ cpfLabel }}</div>
+            </div>
+            <div style="flex:1; overflow-y:auto; min-height:0; padding:6px 0;">
+              <sc-if value="{{ vazio }}" hint-placeholder-val="{{ true }}">
+                <div style="padding:40px 20px; text-align:center; color:#9AA8BA; font-size:14px;">Cupom vazio</div>
+              </sc-if>
+              <sc-for list="{{ items }}" as="it" hint-placeholder-count="0">
+                <div style="display:flex; align-items:center; gap:10px; padding:10px 20px; border-bottom:1px solid #F4F6F9; animation:fadeUp .2s ease;">
+                  <div style="font-family:'IBM Plex Mono',monospace; font-size:12px; color:#9AA8BA; width:26px;">{{ it.seqFmt }}</div>
+                  <div style="flex:1; min-width:0;">
+                    <div style="font-size:14px; font-weight:600; color:#33445A;">{{ it.nome }}</div>
+                    <div style="font-size:12px; color:#7A8AA0; font-family:'IBM Plex Mono',monospace;">{{ it.qtdFmt }} × {{ it.precoFmt }}</div>
+                  </div>
+                  <div style="font-size:15px; font-weight:600; color:#0E2C57; font-family:'IBM Plex Mono',monospace;">{{ it.subFmt }}</div>
+                </div>
+              </sc-for>
+            </div>
+            <div style="border-top:1px solid #D6DEE8; padding:16px 20px; display:flex; flex-direction:column; gap:12px; background:#F9FAFC;">
+              <div style="display:flex; align-items:baseline; justify-content:space-between;">
+                <div style="font-size:13px; font-weight:600; color:#5B6B7E; text-transform:uppercase; letter-spacing:.6px;">Total R$</div>
+                <div style="font-size:38px; font-weight:700; color:#0E2C57; font-family:'IBM Plex Mono',monospace;">{{ totalFmt }}</div>
+              </div>
+              <button onClick="{{ abrirPagamento }}" style="background:#1F8A5B; color:#fff; border:none; border-radius:10px; padding:16px; font-size:17px; font-weight:700; cursor:pointer;" style-hover="background:#166B46;">Pagamento · F4</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ MENU OVERLAY (shared) ============ -->
+<sc-if value="{{ menuOpen }}" hint-placeholder-val="{{ false }}">
+  <div onClick="{{ closeAll }}" style="position:fixed; inset:0; background:rgba(10,24,44,.55); z-index:50; display:grid; place-items:center; animation:fadeIn .15s ease;">
+    <div onClick="{{ stop }}" style="width:880px; max-width:92vw; background:#FFFFFF; border-radius:16px; padding:26px 28px; box-shadow:0 30px 80px rgba(0,0,0,.35); animation:fadeUp .18s ease;">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:18px;">
+        <div style="font-size:20px; font-weight:700; color:#0E2C57;">Menu de funções</div>
+        <button onClick="{{ closeAll }}" style="background:#F4F6F9; border:none; border-radius:8px; width:34px; height:34px; font-size:16px; color:#5B6B7E; cursor:pointer;" style-hover="background:#E2E8F0;">✕</button>
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:10px;">
+        <sc-for list="{{ menuItems }}" as="m" hint-placeholder-count="18">
+          <button onClick="{{ m.action }}" style="display:flex; align-items:center; justify-content:space-between; gap:8px; background:#F9FAFC; border:1px solid #E2E8F0; border-radius:10px; padding:14px 16px; font-size:14px; font-weight:600; color:#33445A; cursor:pointer; text-align:left;" style-hover="border-color:#16407C; background:#EAF1FA; color:#16407C;">
+            <span>{{ m.label }}</span>
+            <span style="font-family:'IBM Plex Mono',monospace; font-size:11px; color:#9AA8BA; background:#fff; border:1px solid #E2E8F0; border-radius:5px; padding:2px 6px;">{{ m.key }}</span>
+          </button>
+        </sc-for>
+      </div>
+    </div>
+  </div>
+</sc-if>
+
+<!-- ============ MODAL (shared) ============ -->
+<sc-if value="{{ modalOpen }}" hint-placeholder-val="{{ false }}">
+  <div onClick="{{ closeAll }}" style="position:fixed; inset:0; background:rgba(10,24,44,.55); z-index:60; display:grid; place-items:center; animation:fadeIn .15s ease;">
+    <div onClick="{{ stop }}" style="width:520px; max-width:92vw; max-height:86vh; overflow-y:auto; background:#FFFFFF; border-radius:16px; box-shadow:0 30px 80px rgba(0,0,0,.35); animation:fadeUp .18s ease;">
+      <div style="display:flex; align-items:center; justify-content:space-between; padding:20px 24px; border-bottom:1px solid #EEF2F7;">
+        <div style="font-size:18px; font-weight:700; color:#0E2C57;">{{ modalTitle }}</div>
+        <button onClick="{{ closeAll }}" style="background:#F4F6F9; border:none; border-radius:8px; width:32px; height:32px; font-size:15px; color:#5B6B7E; cursor:pointer;" style-hover="background:#E2E8F0;">✕</button>
+      </div>
+      <div style="padding:22px 24px; display:flex; flex-direction:column; gap:16px;">
+
+        <!-- pagamento -->
+        <sc-if value="{{ mPagamento }}" hint-placeholder-val="{{ false }}">
+          <div style="background:#0E2C57; border-radius:10px; padding:14px 18px; display:flex; justify-content:space-between; align-items:baseline;">
+            <div style="font-size:13px; color:#9FB6D6;">Total a pagar</div>
+            <div style="font-size:30px; font-weight:700; color:#fff; font-family:'IBM Plex Mono',monospace;">{{ totalFmt }}</div>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:10px;">
+            <sc-for list="{{ metodos }}" as="mt" hint-placeholder-count="3">
+              <button onClick="{{ mt.pick }}" style="border-radius:10px; padding:14px 10px; font-size:14px; font-weight:700; cursor:pointer; border:2px solid {{ mt.border }}; background:{{ mt.bg }}; color:{{ mt.color }};">{{ mt.label }}</button>
+            </sc-for>
+          </div>
+          <sc-if value="{{ isDinheiro }}" hint-placeholder-val="{{ false }}">
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              <div style="font-size:12px; font-weight:600; color:#5B6B7E; text-transform:uppercase; letter-spacing:.5px;">Valor recebido R$</div>
+              <input value="{{ recebido }}" onChange="{{ onRecebido }}" placeholder="0,00" style="height:52px; border:1px solid #D6DEE8; border-radius:10px; padding:0 16px; font-size:22px; font-family:'IBM Plex Mono',monospace; text-align:right; color:#0E2C57;" />
+              <div style="display:flex; justify-content:space-between; font-size:15px; padding-top:4px;">
+                <div style="color:#5B6B7E;">Troco</div>
+                <div style="font-weight:700; font-family:'IBM Plex Mono',monospace; color:{{ trocoColor }};">{{ trocoFmt }}</div>
+              </div>
+            </div>
+          </sc-if>
+          <sc-if value="{{ isPix }}" hint-placeholder-val="{{ false }}">
+            <div style="display:flex; align-items:center; gap:16px; background:#F4F6F9; border-radius:10px; padding:16px;">
+              <div style="width:84px; height:84px; background:repeating-conic-gradient(#0E2C57 0% 25%, #fff 0% 50%); background-size:12px 12px; border-radius:6px; border:4px solid #fff; outline:1px solid #D6DEE8;"></div>
+              <div style="font-size:14px; color:#33445A;">QR Code PIX gerado.<br><span style="color:#7A8AA0; font-size:13px;">Aguardando confirmação do cliente…</span></div>
+            </div>
+          </sc-if>
+          <sc-if value="{{ isCartao }}" hint-placeholder-val="{{ false }}">
+            <div style="background:#F4F6F9; border-radius:10px; padding:16px; font-size:14px; color:#33445A;">Insira ou aproxime o cartão na maquininha.<br><span style="color:#7A8AA0; font-size:13px;">Aguardando autorização…</span></div>
+          </sc-if>
+          <button onClick="{{ finalizar }}" style="background:#1F8A5B; color:#fff; border:none; border-radius:10px; padding:15px; font-size:16px; font-weight:700; cursor:pointer;" style-hover="background:#166B46;">Finalizar venda</button>
+        </sc-if>
+
+        <!-- abrir caixa -->
+        <sc-if value="{{ mAbrir }}" hint-placeholder-val="{{ false }}">
+          <div style="font-size:14px; color:#5B6B7E;">Informe o fundo de troco para iniciar o expediente.</div>
+          <input value="{{ valorField }}" onChange="{{ onValorField }}" placeholder="Valor inicial R$ 0,00" style="height:52px; border:1px solid #D6DEE8; border-radius:10px; padding:0 16px; font-size:22px; font-family:'IBM Plex Mono',monospace; text-align:right; color:#0E2C57;" />
+          <button onClick="{{ confirmarAbrir }}" style="background:#16407C; color:#fff; border:none; border-radius:10px; padding:15px; font-size:16px; font-weight:700; cursor:pointer;" style-hover="background:#0E2C57;">Abrir caixa</button>
+        </sc-if>
+
+        <!-- fechar caixa -->
+        <sc-if value="{{ mFechar }}" hint-placeholder-val="{{ false }}">
+          <div style="display:flex; flex-direction:column; gap:0; border:1px solid #EEF2F7; border-radius:10px; overflow:hidden;">
+            <sc-for list="{{ resumoCaixa }}" as="r" hint-placeholder-count="5">
+              <div style="display:flex; justify-content:space-between; padding:12px 16px; font-size:14px; border-bottom:1px solid #F4F6F9; background:{{ r.bg }};">
+                <div style="color:#5B6B7E; font-weight:{{ r.w }};">{{ r.label }}</div>
+                <div style="font-family:'IBM Plex Mono',monospace; font-weight:{{ r.w }}; color:{{ r.color }};">{{ r.valor }}</div>
+              </div>
+            </sc-for>
+          </div>
+          <button onClick="{{ confirmarFechar }}" style="background:#C0392B; color:#fff; border:none; border-radius:10px; padding:15px; font-size:16px; font-weight:700; cursor:pointer;" style-hover="background:#96281C;">Confirmar fechamento</button>
+        </sc-if>
+
+        <!-- sangria / suprimento -->
+        <sc-if value="{{ mMov }}" hint-placeholder-val="{{ false }}">
+          <input value="{{ valorField }}" onChange="{{ onValorField }}" placeholder="Valor R$ 0,00" style="height:52px; border:1px solid #D6DEE8; border-radius:10px; padding:0 16px; font-size:22px; font-family:'IBM Plex Mono',monospace; text-align:right; color:#0E2C57;" />
+          <input value="{{ motivoField }}" onChange="{{ onMotivoField }}" placeholder="Motivo / observação" style="height:48px; border:1px solid #D6DEE8; border-radius:10px; padding:0 16px; font-size:15px; color:#33445A;" />
+          <button onClick="{{ confirmarMov }}" style="background:#16407C; color:#fff; border:none; border-radius:10px; padding:15px; font-size:16px; font-weight:700; cursor:pointer;" style-hover="background:#0E2C57;">Confirmar</button>
+        </sc-if>
+
+        <!-- cancelar item -->
+        <sc-if value="{{ mCancelItem }}" hint-placeholder-val="{{ false }}">
+          <sc-if value="{{ vazio }}" hint-placeholder-val="{{ false }}"><div style="color:#9AA8BA; font-size:14px; text-align:center; padding:12px;">Não há itens no cupom.</div></sc-if>
+          <div style="display:flex; flex-direction:column; gap:8px; max-height:320px; overflow-y:auto;">
+            <sc-for list="{{ items }}" as="it" hint-placeholder-count="0">
+              <button onClick="{{ it.cancelar }}" style="display:flex; align-items:center; gap:12px; background:#F9FAFC; border:1px solid #E2E8F0; border-radius:10px; padding:12px 14px; cursor:pointer; text-align:left;" style-hover="border-color:#C0392B; background:#FDEEEC;">
+                <span style="font-family:'IBM Plex Mono',monospace; font-size:12px; color:#9AA8BA;">{{ it.seqFmt }}</span>
+                <span style="flex:1; font-size:14px; font-weight:600; color:#33445A;">{{ it.nome }}</span>
+                <span style="font-family:'IBM Plex Mono',monospace; font-size:14px; color:#33445A;">{{ it.subFmt }}</span>
+                <span style="color:#C0392B; font-weight:700; font-size:13px;">✕</span>
+              </button>
+            </sc-for>
+          </div>
+        </sc-if>
+
+        <!-- cancelar cupom -->
+        <sc-if value="{{ mCancelCupom }}" hint-placeholder-val="{{ false }}">
+          <div style="font-size:15px; color:#33445A;">Cancelar o cupom atual com <b>{{ itemCountLabel }}</b> e total de <b style="font-family:'IBM Plex Mono',monospace;">R$ {{ totalFmt }}</b>?</div>
+          <div style="display:flex; gap:10px;">
+            <button onClick="{{ closeAll }}" style="flex:1; background:#F4F6F9; color:#33445A; border:none; border-radius:10px; padding:14px; font-size:15px; font-weight:600; cursor:pointer;" style-hover="background:#E2E8F0;">Voltar</button>
+            <button onClick="{{ confirmarCancelCupom }}" style="flex:1; background:#C0392B; color:#fff; border:none; border-radius:10px; padding:14px; font-size:15px; font-weight:700; cursor:pointer;" style-hover="background:#96281C;">Cancelar cupom</button>
+          </div>
+        </sc-if>
+
+        <!-- consulta preço / produto -->
+        <sc-if value="{{ mConsulta }}" hint-placeholder-val="{{ false }}">
+          <input value="{{ busca }}" onChange="{{ onBusca }}" placeholder="Código ou nome do produto…" style="height:50px; border:1px solid #D6DEE8; border-radius:10px; padding:0 16px; font-size:16px; color:#33445A;" />
+          <div style="display:flex; flex-direction:column; gap:6px; max-height:320px; overflow-y:auto;">
+            <sc-for list="{{ resultados }}" as="p" hint-placeholder-count="5">
+              <div style="display:flex; align-items:center; gap:12px; padding:11px 14px; background:#F9FAFC; border:1px solid #EEF2F7; border-radius:10px;">
+                <span style="font-family:'IBM Plex Mono',monospace; font-size:12px; color:#9AA8BA;">{{ p.codigo }}</span>
+                <span style="flex:1; font-size:14px; font-weight:600; color:#33445A;">{{ p.nome }}</span>
+                <span style="font-family:'IBM Plex Mono',monospace; font-size:15px; font-weight:700; color:#16407C;">{{ p.precoFmt }}</span>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+
+        <!-- cpf -->
+        <sc-if value="{{ mCpf }}" hint-placeholder-val="{{ false }}">
+          <input value="{{ cpfField }}" onChange="{{ onCpfField }}" placeholder="000.000.000-00" style="height:52px; border:1px solid #D6DEE8; border-radius:10px; padding:0 16px; font-size:22px; font-family:'IBM Plex Mono',monospace; text-align:center; color:#0E2C57;" />
+          <div style="display:flex; gap:10px;">
+            <button onClick="{{ semCpf }}" style="flex:1; background:#F4F6F9; color:#33445A; border:none; border-radius:10px; padding:14px; font-size:15px; font-weight:600; cursor:pointer;" style-hover="background:#E2E8F0;">Sem CPF</button>
+            <button onClick="{{ confirmarCpf }}" style="flex:1; background:#16407C; color:#fff; border:none; border-radius:10px; padding:14px; font-size:15px; font-weight:700; cursor:pointer;" style-hover="background:#0E2C57;">Confirmar</button>
+          </div>
+        </sc-if>
+
+        <!-- atalhos -->
+        <sc-if value="{{ mAtalhos }}" hint-placeholder-val="{{ false }}">
+          <div style="display:flex; flex-direction:column; border:1px solid #EEF2F7; border-radius:10px; overflow:hidden;">
+            <sc-for list="{{ atalhos }}" as="a" hint-placeholder-count="13">
+              <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 16px; border-bottom:1px solid #F4F6F9; font-size:14px;">
+                <div style="color:#33445A;">{{ a.label }}</div>
+                <div style="font-family:'IBM Plex Mono',monospace; font-size:12px; font-weight:700; color:#16407C; background:#EAF1FA; border-radius:5px; padding:3px 8px;">{{ a.key }}</div>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+
+        <!-- calculadora -->
+        <sc-if value="{{ mCalc }}" hint-placeholder-val="{{ false }}">
+          <div style="background:#0E2C57; border-radius:10px; padding:16px 18px; text-align:right; font-size:30px; font-family:'IBM Plex Mono',monospace; font-weight:600; color:#fff; min-height:38px; overflow:hidden;">{{ calcDisplay }}</div>
+          <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:8px;">
+            <sc-for list="{{ calcKeys }}" as="k" hint-placeholder-count="16">
+              <button onClick="{{ k.press }}" style="height:56px; border-radius:10px; border:1px solid #E2E8F0; font-size:20px; font-weight:600; cursor:pointer; font-family:'IBM Plex Mono',monospace; background:{{ k.bg }}; color:{{ k.color }};" style-hover="filter:brightness(.95);">{{ k.label }}</button>
+            </sc-for>
+          </div>
+        </sc-if>
+
+        <!-- último cupom -->
+        <sc-if value="{{ mUltimo }}" hint-placeholder-val="{{ false }}">
+          <sc-if value="{{ semUltimo }}" hint-placeholder-val="{{ false }}"><div style="color:#9AA8BA; font-size:14px; text-align:center; padding:12px;">Nenhuma venda finalizada nesta sessão.</div></sc-if>
+          <sc-for list="{{ ultimoItems }}" as="it" hint-placeholder-count="0">
+            <div style="display:flex; justify-content:space-between; gap:12px; font-size:14px; color:#33445A; border-bottom:1px dashed #E2E8F0; padding:8px 2px; font-family:'IBM Plex Mono',monospace;">
+              <span>{{ it.nome }}</span><span>{{ it.subFmt }}</span>
+            </div>
+          </sc-for>
+          <sc-if value="{{ temUltimo }}" hint-placeholder-val="{{ false }}">
+            <div style="display:flex; justify-content:space-between; font-size:16px; font-weight:700; color:#0E2C57; padding-top:6px;"><span>TOTAL</span><span style="font-family:'IBM Plex Mono',monospace;">{{ ultimoTotalFmt }}</span></div>
+            <button onClick="{{ reimprimir }}" style="background:#16407C; color:#fff; border:none; border-radius:10px; padding:14px; font-size:15px; font-weight:700; cursor:pointer;" style-hover="background:#0E2C57;">Reimprimir cupom</button>
+          </sc-if>
+        </sc-if>
+
+        <!-- info genérico -->
+        <sc-if value="{{ mInfo }}" hint-placeholder-val="{{ false }}">
+          <div style="font-size:14px; color:#5B6B7E; text-align:center; padding:8px;">{{ infoText }}</div>
+          <button onClick="{{ closeAll }}" style="background:#16407C; color:#fff; border:none; border-radius:10px; padding:14px; font-size:15px; font-weight:700; cursor:pointer;" style-hover="background:#0E2C57;">OK</button>
+        </sc-if>
+
+      </div>
+    </div>
+  </div>
+</sc-if>
+
+<!-- toast -->
+<sc-if value="{{ toastOn }}" hint-placeholder-val="{{ false }}">
+  <div style="position:fixed; bottom:28px; left:50%; transform:translateX(-50%); background:#0E2C57; color:#fff; font-size:14px; font-weight:600; padding:13px 22px; border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,.3); z-index:80; animation:fadeUp .2s ease;">{{ toast }}</div>
+</sc-if>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  state = {
+    caixaAberto: false,
+    items: [],
+    seq: 1,
+    input: '',
+    menu: false,
+    modal: null,       // 'pagamento','abrir','fechar','sangria','suprimento','cancelItem','cancelCupom','consulta','cpf','atalhos','calc','ultimo','info'
+    metodo: 'dinheiro',
+    recebido: '',
+    valorField: '',
+    motivoField: '',
+    cpfField: '',
+    cpf: null,
+    busca: '',
+    calc: '',
+    ultimaVenda: null,
+    vendido: 0,
+    sangrias: 0,
+    suprimentos: 0,
+    fundo: 0,
+    toast: null,
+    infoText: ''
+  };
+
+  catalogo = [
+    { codigo: '1001', nome: 'ARROZ BRANCO TIPO 1 5KG', preco: 24.90 },
+    { codigo: '1002', nome: 'FEIJÃO CARIOCA 1KG', preco: 8.49 },
+    { codigo: '1003', nome: 'AÇÚCAR REFINADO 1KG', preco: 4.79 },
+    { codigo: '1004', nome: 'CAFÉ TORRADO E MOÍDO 500G', preco: 18.90 },
+    { codigo: '1005', nome: 'ÓLEO DE SOJA 900ML', preco: 6.99 },
+    { codigo: '1006', nome: 'LEITE INTEGRAL UHT 1L', preco: 5.29 },
+    { codigo: '1007', nome: 'MACARRÃO ESPAGUETE 500G', preco: 3.99 },
+    { codigo: '1008', nome: 'BANANA PRATA KG', preco: 7.90 },
+    { codigo: '1009', nome: 'TOMATE ITALIANO KG', preco: 9.80 },
+    { codigo: '1010', nome: 'DETERGENTE NEUTRO 500ML', preco: 2.79 },
+    { codigo: '1011', nome: 'SABÃO EM PÓ 1KG', preco: 12.50 },
+    { codigo: '1012', nome: 'REFRIGERANTE COLA 2L', preco: 9.99 }
+  ];
+
+  fmt(v) { return v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  parseNum(s) { const n = parseFloat(String(s).replace(/\./g, '').replace(',', '.')); return isNaN(n) ? 0 : n; }
+
+  componentDidMount() {
+    this.keyHandler = (e) => {
+      const map = { F1:'atalhos', F3:'consulta', F4:'pagamento', F5:'abrir', F6:'fechar', F7:'sangria', F8:'suprimento', F9:'cancelItem', F10:'cancelCupom', F11:'cpf', F12:'calc' };
+      if (e.key === 'F2') { e.preventDefault(); this.setState(s => ({ menu: !s.menu, modal: null })); return; }
+      if (e.key === 'Escape') { this.setState({ menu: false, modal: null }); return; }
+      if (map[e.key]) { e.preventDefault(); this.open(map[e.key]); }
+    };
+    window.addEventListener('keydown', this.keyHandler);
+  }
+  componentWillUnmount() { window.removeEventListener('keydown', this.keyHandler); }
+
+  open(modal) {
+    if (modal === 'pagamento' && this.state.items.length === 0) { this.showToast('Não há itens no cupom.'); return; }
+    this.setState({ modal, menu: false, valorField: '', motivoField: '', recebido: '', busca: '', cpfField: this.state.cpf || '' });
+  }
+  info(text) { this.setState({ modal: 'info', menu: false, infoText: text }); }
+  showToast(msg) {
+    this.setState({ toast: msg });
+    clearTimeout(this.toastT);
+    this.toastT = setTimeout(() => this.setState({ toast: null }), 2600);
+  }
+
+  addItem() {
+    const raw = this.state.input.trim();
+    if (!raw) return;
+    if (!this.state.caixaAberto) { this.showToast('Abra o caixa antes de lançar itens (F5).'); return; }
+    let qtd = 1, code = raw;
+    const m = raw.match(/^([\d.,]+)\s*[*xX]\s*(.+)$/);
+    if (m) { qtd = this.parseNum(m[1]) || 1; code = m[2].trim(); }
+    const p = this.catalogo.find(c => c.codigo === code) ||
+              this.catalogo.find(c => c.nome.toLowerCase().includes(code.toLowerCase()));
+    if (!p) { this.showToast('Produto não encontrado: ' + code); return; }
+    const item = { seq: this.state.seq, codigo: p.codigo, nome: p.nome, qtd, preco: p.preco, sub: qtd * p.preco };
+    this.setState(s => ({ items: [...s.items, item], seq: s.seq + 1, input: '' }));
+  }
+
+  finalizarVenda() {
+    const total = this.state.items.reduce((a, i) => a + i.sub, 0);
+    if (this.state.metodo === 'dinheiro') {
+      const rec = this.parseNum(this.state.recebido);
+      if (rec < total) { this.showToast('Valor recebido insuficiente.'); return; }
+    }
+    this.setState(s => ({
+      ultimaVenda: { items: s.items, total },
+      vendido: s.vendido + total,
+      items: [], seq: 1, cpf: null, modal: null, recebido: ''
+    }));
+    this.showToast('Venda finalizada. Cupom impresso.');
+  }
+
+  calcPress(k) {
+    if (k === 'C') { this.setState({ calc: '' }); return; }
+    if (k === '=') {
+      try {
+        const expr = this.state.calc.replace(/,/g, '.').replace(/×/g, '*').replace(/÷/g, '/');
+        if (/^[\d.+\-*/() ]+$/.test(expr) && expr.trim()) {
+          const r = Function('"use strict"; return (' + expr + ')')();
+          this.setState({ calc: String(Math.round(r * 100) / 100).replace('.', ',') });
+        }
+      } catch (e) { this.setState({ calc: 'Erro' }); }
+      return;
+    }
+    this.setState(s => ({ calc: (s.calc === 'Erro' ? '' : s.calc) + k }));
+  }
+
+  renderVals() {
+    const s = this.state;
+    const total = s.items.reduce((a, i) => a + i.sub, 0);
+    const last = s.items[s.items.length - 1];
+    const rec = this.parseNum(s.recebido);
+    const troco = rec - total;
+
+    const items = s.items.map(i => ({
+      ...i,
+      seqFmt: String(i.seq).padStart(3, '0'),
+      qtdFmt: this.fmt(i.qtd),
+      precoFmt: this.fmt(i.preco),
+      subFmt: this.fmt(i.sub),
+      cancelar: () => {
+        this.setState(st => ({ items: st.items.filter(x => x.seq !== i.seq) }));
+        this.showToast('Item ' + String(i.seq).padStart(3, '0') + ' cancelado.');
+      }
+    }));
+
+    const menuDefs = [
+      ['Abrir caixa', 'F5', () => this.open('abrir')],
+      ['Fechar caixa', 'F6', () => this.open('fechar')],
+      ['Pagamento', 'F4', () => this.open('pagamento')],
+      ['Consulta de preço', 'F3', () => this.open('consulta')],
+      ['Consultar produto', '—', () => this.open('consulta')],
+      ['Cancelar item', 'F9', () => this.open('cancelItem')],
+      ['Cancelar cupom', 'F10', () => this.open('cancelCupom')],
+      ['Sangria', 'F7', () => this.open('sangria')],
+      ['Suprimento', 'F8', () => this.open('suprimento')],
+      ['Identificar cliente', 'F11', () => this.open('cpf')],
+      ['Último cupom', '—', () => this.open('ultimo')],
+      ['Reimprimir cupom', '—', () => this.open('ultimo')],
+      ['Calculadora', 'F12', () => this.open('calc')],
+      ['Desconto', '—', () => this.info('Aplicação de desconto — exige autorização do supervisor. (demonstrativo)')],
+      ['Troca / Devolução', '—', () => this.info('Fluxo de troca e devolução de mercadoria. (demonstrativo)')],
+      ['Relatório de vendas', '—', () => this.info('Vendas da sessão: R$ ' + this.fmt(s.vendido) + ' · Sangrias: R$ ' + this.fmt(s.sangrias) + ' · Suprimentos: R$ ' + this.fmt(s.suprimentos))],
+      ['Abrir gaveta', '—', () => this.showToast('Gaveta aberta.')],
+      ['Atalhos de teclado', 'F1', () => this.open('atalhos')]
+    ];
+
+    const titles = {
+      pagamento: 'Pagamento', abrir: 'Abrir caixa', fechar: 'Fechar caixa',
+      sangria: 'Sangria (retirada)', suprimento: 'Suprimento (reforço)',
+      cancelItem: 'Cancelar item', cancelCupom: 'Cancelar cupom',
+      consulta: 'Consulta de preço / produto', cpf: 'Identificar cliente (CPF)',
+      atalhos: 'Atalhos de teclado', calc: 'Calculadora', ultimo: 'Último cupom', info: 'Informação'
+    };
+
+    const busca = s.busca.trim().toLowerCase();
+    const resultados = (busca
+      ? this.catalogo.filter(p => p.codigo.includes(busca) || p.nome.toLowerCase().includes(busca))
+      : this.catalogo.slice(0, 6)
+    ).map(p => ({ ...p, precoFmt: 'R$ ' + this.fmt(p.preco) }));
+
+    const metodoDefs = [['dinheiro', 'Dinheiro'], ['cartao', 'Cartão'], ['pix', 'PIX']];
+    const metodos = metodoDefs.map(([id, label]) => ({
+      label,
+      pick: () => this.setState({ metodo: id }),
+      border: s.metodo === id ? '#16407C' : '#E2E8F0',
+      bg: s.metodo === id ? '#EAF1FA' : '#FFFFFF',
+      color: s.metodo === id ? '#16407C' : '#5B6B7E'
+    }));
+
+    const saldoGaveta = s.fundo + s.vendido + s.suprimentos - s.sangrias;
+    const resumoCaixa = [
+      { label: 'Fundo de troco', valor: 'R$ ' + this.fmt(s.fundo), color: '#33445A', w: 400, bg: '#fff' },
+      { label: 'Vendas da sessão', valor: 'R$ ' + this.fmt(s.vendido), color: '#1F8A5B', w: 400, bg: '#fff' },
+      { label: 'Suprimentos', valor: 'R$ ' + this.fmt(s.suprimentos), color: '#33445A', w: 400, bg: '#fff' },
+      { label: 'Sangrias', valor: '− R$ ' + this.fmt(s.sangrias), color: '#C0392B', w: 400, bg: '#fff' },
+      { label: 'Saldo em gaveta', valor: 'R$ ' + this.fmt(saldoGaveta), color: '#0E2C57', w: 700, bg: '#F9FAFC' }
+    ];
+
+    const atalhos = [
+      ['F1', 'Atalhos de teclado (esta janela)'], ['F2', 'Abrir / fechar menu de funções'],
+      ['F3', 'Consulta de preço'], ['F4', 'Pagamento'], ['F5', 'Abrir caixa'], ['F6', 'Fechar caixa'],
+      ['F7', 'Sangria'], ['F8', 'Suprimento'], ['F9', 'Cancelar item'], ['F10', 'Cancelar cupom'],
+      ['F11', 'Identificar cliente (CPF)'], ['F12', 'Calculadora'], ['ESC', 'Fechar janela / voltar'],
+      ['ENTER', 'Lançar item digitado']
+    ].map(([key, label]) => ({ key, label }));
+
+    const calcKeys = ['7','8','9','÷','4','5','6','×','1','2','3','-','C','0',',','+','=']
+      .map(k => ({
+        label: k,
+        press: () => this.calcPress(k),
+        bg: k === '=' ? '#16407C' : (k === 'C' ? '#FDEEEC' : (/[÷×+\-]/.test(k) ? '#F4F6F9' : '#FFFFFF')),
+        color: k === '=' ? '#FFFFFF' : (k === 'C' ? '#C0392B' : '#33445A')
+      }));
+    // '=' spans handled by grid auto; fine as single cell
+
+    const uv = s.ultimaVenda;
+
+    return {
+      // shared display
+      items, vazio: s.items.length === 0,
+      totalFmt: this.fmt(total),
+      itemCountLabel: s.items.length + (s.items.length === 1 ? ' item' : ' itens'),
+      lastNome: last ? last.nome : '—',
+      lastQtd: last ? this.fmt(last.qtd) : '0,00',
+      lastPreco: last ? this.fmt(last.preco) : '0,00',
+      lastValor: last ? this.fmt(last.sub) : '0,00',
+      cpfLabel: s.cpf ? s.cpf : 'Não informado',
+      caixaAberto: s.caixaAberto, caixaFechado: !s.caixaAberto,
+      statusLabel: s.caixaAberto ? 'LIVRE — CAIXA ABERTO' : 'CAIXA FECHADO',
+
+      // entry
+      input: s.input,
+      onInput: (e) => this.setState({ input: e.target.value }),
+      onEntryKey: (e) => { if (e.key === 'Enter') this.addItem(); },
+
+      // menu & modal
+      menuOpen: s.menu,
+      toggleMenu: () => this.setState(st => ({ menu: !st.menu, modal: null })),
+      closeAll: () => this.setState({ menu: false, modal: null }),
+      stop: (e) => e.stopPropagation(),
+      menuItems: menuDefs.map(([label, key, action]) => ({ label, key, action })),
+      modalOpen: !!s.modal,
+      modalTitle: titles[s.modal] || '',
+      mPagamento: s.modal === 'pagamento', mAbrir: s.modal === 'abrir', mFechar: s.modal === 'fechar',
+      mMov: s.modal === 'sangria' || s.modal === 'suprimento',
+      mCancelItem: s.modal === 'cancelItem', mCancelCupom: s.modal === 'cancelCupom',
+      mConsulta: s.modal === 'consulta', mCpf: s.modal === 'cpf', mAtalhos: s.modal === 'atalhos',
+      mCalc: s.modal === 'calc', mUltimo: s.modal === 'ultimo', mInfo: s.modal === 'info',
+      infoText: s.infoText,
+
+      // quick buttons
+      abrirPagamento: () => this.open('pagamento'),
+      abrirCancelItem: () => this.open('cancelItem'),
+      abrirConsulta: () => this.open('consulta'),
+      abrirCpf: () => this.open('cpf'),
+      abrirCalc: () => this.open('calc'),
+
+      // pagamento
+      metodos,
+      isDinheiro: s.modal === 'pagamento' && s.metodo === 'dinheiro',
+      isCartao: s.modal === 'pagamento' && s.metodo === 'cartao',
+      isPix: s.modal === 'pagamento' && s.metodo === 'pix',
+      recebido: s.recebido,
+      onRecebido: (e) => this.setState({ recebido: e.target.value }),
+      trocoFmt: 'R$ ' + this.fmt(Math.max(troco, 0)),
+      trocoColor: troco >= 0 ? '#1F8A5B' : '#C0392B',
+      finalizar: () => this.finalizarVenda(),
+
+      // abrir/fechar caixa
+      valorField: s.valorField,
+      onValorField: (e) => this.setState({ valorField: e.target.value }),
+      confirmarAbrir: () => {
+        this.setState({ caixaAberto: true, fundo: this.parseNum(s.valorField), modal: null, vendido: 0, sangrias: 0, suprimentos: 0 });
+        this.showToast('Caixa aberto. Fundo de troco: R$ ' + this.fmt(this.parseNum(s.valorField)));
+      },
+      resumoCaixa,
+      confirmarFechar: () => {
+        this.setState({ caixaAberto: false, modal: null, items: [], seq: 1 });
+        this.showToast('Caixa fechado. Relatório de fechamento impresso.');
+      },
+
+      // sangria/suprimento
+      motivoField: s.motivoField,
+      onMotivoField: (e) => this.setState({ motivoField: e.target.value }),
+      confirmarMov: () => {
+        const v = this.parseNum(s.valorField);
+        if (v <= 0) { this.showToast('Informe um valor válido.'); return; }
+        if (s.modal === 'sangria') this.setState(st => ({ sangrias: st.sangrias + v, modal: null }));
+        else this.setState(st => ({ suprimentos: st.suprimentos + v, modal: null }));
+        this.showToast((s.modal === 'sangria' ? 'Sangria' : 'Suprimento') + ' de R$ ' + this.fmt(v) + ' registrado.');
+      },
+
+      // cancelar cupom
+      confirmarCancelCupom: () => {
+        this.setState({ items: [], seq: 1, modal: null });
+        this.showToast('Cupom cancelado.');
+      },
+
+      // consulta
+      busca: s.busca,
+      onBusca: (e) => this.setState({ busca: e.target.value }),
+      resultados,
+
+      // cpf
+      cpfField: s.cpfField,
+      onCpfField: (e) => this.setState({ cpfField: e.target.value }),
+      confirmarCpf: () => { this.setState({ cpf: s.cpfField || null, modal: null }); this.showToast('Cliente identificado.'); },
+      semCpf: () => { this.setState({ cpf: null, modal: null }); },
+
+      // atalhos & calc
+      atalhos, calcKeys,
+      calcDisplay: s.calc || '0',
+
+      // último cupom
+      semUltimo: !uv, temUltimo: !!uv,
+      ultimoItems: uv ? uv.items.map(i => ({ nome: i.nome, subFmt: this.fmt(i.sub) })) : [],
+      ultimoTotalFmt: uv ? 'R$ ' + this.fmt(uv.total) : '',
+      reimprimir: () => { this.setState({ modal: null }); this.showToast('Último cupom reimpresso.'); },
+
+      // toast
+      toastOn: !!s.toast, toast: s.toast || ''
+    };
+  }
+}
+</script>
+</body>
+</html>

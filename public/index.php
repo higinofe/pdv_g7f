@@ -44,7 +44,7 @@ $jsVer  = max(
     <title>PDV — <?= htmlspecialchars($pdvNome) ?></title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/assets/css/app.css?v=<?= $cssVer ?>">
 </head>
 <body class="<?= $bodyClass ?>"
@@ -145,113 +145,105 @@ $jsVer  = max(
     <?php else: ?>
         <!-- ============== TOPBAR ============== -->
         <header class="topbar">
-            <div class="esquerda">
-                <span class="op-rotulo">Operador:</span>
-                <strong><?= htmlspecialchars($operador['nome'] ?? '') ?></strong>
-                <span class="op-perfil"><?= htmlspecialchars($operador['perfil'] ?? '') ?></span>
-                <span class="status-caixa aberto" title="Aberto em <?= htmlspecialchars($sessaoCaixa['aberto_em']) ?>">Caixa aberto</span>
-                <!-- v6 — banner persistente quando o PDV cliente perdeu a conexão
-                     com o PDV servidor. Atualizado por atualizarEstadoBanco(). -->
-                <button type="button" class="db-banner" id="db-banner" hidden
-                        title="Clique para abrir configurações do banco compartilhado">
-                    <span class="db-banner-icone">⚠</span>
-                    <span class="db-banner-texto">PDV servidor offline</span>
-                </button>
+            <div class="tb-brand">
+                <span class="tb-logo">G7</span>
+                <span class="tb-nome">G7F <span class="tb-nome-ac">PDV</span></span>
             </div>
-            <div class="direita">
-                <button class="sync-status" id="sync-status" type="button"
-                        title="Status da conexão com o ERP — clique para reenviar pendentes">
-                    <span class="sync-dot"></span>
-                    <span class="sync-label" id="sync-label">Verificando…</span>
-                    <span class="sync-pendentes" id="sync-pendentes" hidden>0</span>
-                </button>
-                <span class="relogio" id="relogio">--:--:--</span>
-                <button class="btn-icone" id="btn-operadores" title="Cadastro de operadores (requer admin)">👤</button>
-                <button class="btn-icone" id="btn-sistema" title="Reiniciar / Desligar (Ctrl+Shift+P)">⏻</button>
-                <button class="btn-icone" id="btn-sair" title="Fechar caixa e sair (F12 ou Ctrl+E)">⎋</button>
-            </div>
+            <span class="tb-divisor"></span>
+            <span class="tb-info">PDV <?= htmlspecialchars($pdvId) ?> · Operador <strong><?= htmlspecialchars($operador['nome'] ?? '') ?></strong></span>
+            <span class="tb-spacer"></span>
+
+            <!-- v6 — banner persistente quando o PDV cliente perdeu a conexão
+                 com o PDV servidor. Atualizado por atualizarEstadoBanco(). -->
+            <button type="button" class="db-banner" id="db-banner" hidden
+                    title="Clique para abrir configurações do banco compartilhado">
+                <span class="db-banner-icone">⚠</span>
+                <span class="db-banner-texto">PDV servidor offline</span>
+            </button>
+            <button class="sync-status" id="sync-status" type="button"
+                    title="Status da conexão com o ERP — clique para reenviar pendentes">
+                <span class="sync-dot"></span>
+                <span class="sync-label" id="sync-label">Verificando…</span>
+                <span class="sync-pendentes" id="sync-pendentes" hidden>0</span>
+            </button>
+            <span class="tb-status-caixa" title="Aberto em <?= htmlspecialchars($sessaoCaixa['aberto_em']) ?>">
+                <span class="tb-status-bolinha"></span>Caixa aberto
+            </span>
+            <span class="relogio" id="relogio">--:--:--</span>
+            <button type="button" class="tb-menu" id="btn-menu" title="Menu de funções (F2)">
+                ☰ Menu <span class="kbd-mono">F2</span>
+            </button>
         </header>
 
-        <!-- ============== TELA DE FRENTE DE CAIXA ============== -->
-        <main class="layout-venda">
-            <section class="descricao-area">
-                <label for="busca-produto">Descrição</label>
-                <input type="text" id="busca-produto" class="campo-display"
-                       placeholder="Bipe o código de barras ou digite o código do produto e pressione ENTER" autofocus
-                       autocomplete="off" inputmode="numeric">
+        <!-- ============== TELA DE FRENTE DE CAIXA (Split moderno) ============== -->
+        <main class="pdv">
+            <!-- Coluna esquerda: lançamento -->
+            <section class="pdv-entrada">
+                <div class="entrada-campo">
+                    <label for="busca-produto">Código do produto</label>
+                    <input type="text" id="busca-produto" class="entrada-input"
+                           placeholder="Bipe o produto ou digite o código + ENTER · para multiplicar: digite *2 e bipe o produto" autofocus
+                           autocomplete="off" inputmode="numeric">
+                    <!-- Quantidade continua num campo (oculto): o lançamento
+                         aceita "3*1001" no input acima; F3/consulta usa este valor. -->
+                    <input type="hidden" id="qtd" value="1">
+                </div>
+
+                <!-- Card do último item lançado -->
+                <div class="ultimo-card">
+                    <span class="card-label">Descrição</span>
+                    <div class="card-nome" id="last-nome">—</div>
+                    <div class="card-mini">
+                        <div class="mini">
+                            <span class="mini-label">Quantidade / Kg</span>
+                            <span class="mini-valor" id="last-qtd">0,00</span>
+                        </div>
+                        <div class="mini">
+                            <span class="mini-label">Preço Unit. / Kg</span>
+                            <span class="mini-valor" id="last-preco">0,00</span>
+                        </div>
+                        <div class="mini destaque">
+                            <span class="mini-label">Valor / R$</span>
+                            <span class="mini-valor" id="last-valor">0,00</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Atalhos rápidos -->
+                <div class="atalhos-rapidos">
+                    <button type="button" class="atalho-btn" data-menu="consulta">Consulta preço<span class="kbd-mono">F3</span></button>
+                    <button type="button" class="atalho-btn danger" data-menu="cancelar-item">Cancelar item<span class="kbd-mono">F9</span></button>
+                    <button type="button" class="atalho-btn" data-menu="desconto">Desconto<span class="kbd-mono">Ctrl+D</span></button>
+                    <button type="button" class="atalho-btn" data-menu="calculadora">Calculadora<span class="kbd-mono">F12</span></button>
+                </div>
+
+                <div class="pdv-entrada-spacer"></div>
+                <div class="pdv-entrada-rodape">
+                    ECF: <strong>001</strong> · STATUS: <strong>LIVRE — CAIXA ABERTO</strong>
+                </div>
             </section>
 
-            <section class="equacao">
-                <div class="grupo">
-                    <label for="qtd">Quantidade / Kg</label>
-                    <input type="number" id="qtd" class="campo-display" value="1" min="0.001" step="0.001">
+            <!-- Coluna direita: cupom -->
+            <aside class="pdv-cupom">
+                <div class="cupom-head">
+                    <span class="cupom-titulo">Cupom atual</span>
+                    <span class="cupom-meta"><span id="cupom-count">0 itens</span> · <span id="cupom-cpf">Não informado</span></span>
                 </div>
-                <span class="op-mat">X</span>
-                <div class="grupo">
-                    <label for="preco-unit">Preço Unitário / Kg</label>
-                    <output id="preco-unit" class="campo-display">0,00</output>
+                <div class="cupom-lista" id="carrinho-body">
+                    <div class="cupom-vazio">Cupom vazio</div>
                 </div>
-                <span class="op-mat">=</span>
-                <div class="grupo">
-                    <label for="valor-item">Valor / R$</label>
-                    <output id="valor-item" class="campo-display">0,00</output>
+                <div class="cupom-rodape">
+                    <div class="cupom-total-linha">
+                        <span class="cupom-total-label">Total R$</span>
+                        <output id="total-valor" class="cupom-total-valor">0,00</output>
+                    </div>
+                    <button type="button" class="btn-pagamento" data-menu="pagamento">Pagamento · F4</button>
                 </div>
-            </section>
-
-            <section class="grid-area">
-                <div class="grid-itens-wrap">
-                    <table class="grid-itens">
-                        <thead>
-                            <tr>
-                                <th class="col-seq">SEQ</th>
-                                <th>Descrição</th>
-                                <th class="col-num">Qtde / Kg</th>
-                                <th class="col-num">Preço R$/Kg</th>
-                                <th class="col-num">Subtotal R$</th>
-                            </tr>
-                        </thead>
-                        <tbody id="carrinho-body">
-                            <tr class="vazio"><td colspan="5">Nenhum item registrado</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-
-                <aside class="total-cupom">
-                    <label for="total-valor">Total Cupom R$</label>
-                    <output id="total-valor" class="campo-display campo-total">0,00</output>
-                </aside>
-            </section>
-
-            <span id="total-itens" hidden>0</span>
-            <span id="total-desconto" hidden>R$ 0,00</span>
-            <span id="ultimo-item-desc" hidden>—</span>
-
-            <div hidden>
-                <button class="atalho" data-acao="consulta"></button>
-                <button class="atalho" data-acao="calculadora"></button>
-                <button class="atalho" data-acao="carga"></button>
-                <button class="atalho" data-acao="cancelar-item"></button>
-                <button class="atalho" data-acao="cancelar-venda"></button>
-                <button class="atalho" data-acao="desconto"></button>
-                <button class="atalho" data-acao="sangria"></button>
-                <button class="atalho" data-acao="reforco"></button>
-                <button class="atalho" data-acao="finalizar"></button>
-                <button class="atalho" data-acao="cupom" disabled></button>
-                <button class="atalho" data-acao="fechar-caixa"></button>
-            </div>
+                <span id="total-itens" hidden>0</span>
+                <span id="total-desconto" hidden>R$ 0,00</span>
+                <span id="ultimo-item-desc" hidden>—</span>
+            </aside>
         </main>
-
-        <footer class="rodape">
-            <button type="button" class="rodape-botao" id="btn-ajuda" title="Ajuda (Ctrl+H)">
-                <span class="kbd-inline">Ctrl+H</span> Ajuda
-            </button>
-            <button type="button" class="rodape-botao" id="btn-reiniciar" title="Reiniciar caixa — troca de operador (Ctrl+R)">
-                <span class="kbd-inline">Ctrl+R</span> Reiniciar
-            </button>
-            <span class="rodape-spacer"></span>
-            <span>ECF: <strong id="status-ecf">DESATIVADO</strong></span>
-            <span>STATUS: <strong id="status-sistema">VERIFICANDO</strong></span>
-        </footer>
 
         <!-- ============== MODAIS ============== -->
         <div class="modal" id="modal-fechar-caixa" hidden>
@@ -377,11 +369,11 @@ $jsVer  = max(
             <div class="modal-card glass">
                 <header><h2>Aplicar Desconto</h2><button class="btn-fechar" data-fechar>×</button></header>
                 <div class="modal-body">
-                    <div class="row">
-                        <label><input type="radio" name="desc-tipo" value="valor" checked> Valor (R$)</label>
-                        <label><input type="radio" name="desc-tipo" value="percentual"> Percentual (%)</label>
-                    </div>
-                    <input type="number" id="desc-valor" min="0" step="0.01" value="0">
+                    <label>Desconto
+                        <small>Digite <strong>%</strong> para percentual (ex.: <code>10%</code>) ou o valor em reais (ex.: <code>$5</code> ou <code>5</code>).</small>
+                        <input type="text" id="desc-valor" inputmode="decimal" placeholder="0"
+                               autocomplete="off" data-lpignore="true">
+                    </label>
                     <button class="btn-primario" id="desc-aplicar">Aplicar</button>
                 </div>
             </div>
@@ -393,6 +385,18 @@ $jsVer  = max(
                 <div class="modal-body">
                     <div class="pag-resumo">
                         <div class="pag-resumo-linha">
+                            <span>Subtotal</span>
+                            <strong id="pag-subtotal">R$ 0,00</strong>
+                        </div>
+                        <div class="pag-resumo-linha pag-desc-linha">
+                            <span>Desconto <small>(% ou $)</small></span>
+                            <span class="pag-desc-controle">
+                                <input type="text" id="pag-desconto" value="0" inputmode="decimal"
+                                       autocomplete="off" data-lpignore="true" aria-label="Desconto">
+                                <strong id="pag-desconto-val">− R$ 0,00</strong>
+                            </span>
+                        </div>
+                        <div class="pag-resumo-linha pag-total-linha">
                             <span>Total a pagar</span>
                             <strong id="pag-total">R$ 0,00</strong>
                         </div>
@@ -430,6 +434,66 @@ $jsVer  = max(
                     <ul class="pag-lista" id="pag-lista" hidden></ul>
 
                     <button class="btn-primario grande" id="btn-finalizar-pedido" disabled>FINALIZAR PEDIDO</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- ============== MENU DE FUNÇÕES (F2) ============== -->
+        <div class="modal modal-menu" id="modal-menu" hidden>
+            <div class="menu-painel">
+                <div class="menu-head">
+                    <h2>Menu de funções</h2>
+                    <button class="btn-fechar" data-fechar aria-label="Fechar">✕</button>
+                </div>
+                <div class="menu-grid">
+                    <button type="button" data-menu="abrir-caixa">Abrir caixa<span>F5</span></button>
+                    <button type="button" data-menu="fechar-caixa">Fechar caixa<span>F6</span></button>
+                    <button type="button" data-menu="pagamento">Pagamento<span>F4</span></button>
+                    <button type="button" data-menu="consulta">Consulta de preço<span>F3</span></button>
+                    <button type="button" data-menu="consultar-produto">Consultar produto<span>—</span></button>
+                    <button type="button" data-menu="cancelar-item">Cancelar item<span>F9</span></button>
+                    <button type="button" data-menu="cancelar-cupom">Cancelar cupom<span>F10</span></button>
+                    <button type="button" data-menu="sangria">Sangria<span>F7</span></button>
+                    <button type="button" data-menu="suprimento">Suprimento<span>F8</span></button>
+                    <button type="button" data-menu="reimprimir">Reimprimir cupom<span>—</span></button>
+                    <button type="button" data-menu="calculadora">Calculadora<span>F12</span></button>
+                    <button type="button" data-menu="desconto">Desconto<span>Ctrl+D</span></button>
+                    <button type="button" data-menu="troca">Troca / Devolução<span>—</span></button>
+                    <button type="button" data-menu="relatorio">Relatório de vendas<span>—</span></button>
+                    <button type="button" data-menu="gaveta">Abrir gaveta<span>—</span></button>
+                    <button type="button" data-menu="atalhos">Atalhos de teclado<span>F1</span></button>
+                </div>
+                <div class="menu-grid menu-extra">
+                    <button type="button" data-menu="config">Configurações<span>Ctrl+,</span></button>
+                    <button type="button" data-menu="reiniciar-caixa">Reiniciar caixa<span>Ctrl+R</span></button>
+                    <button type="button" data-menu="sistema">Sistema (desligar)<span>Ctrl+⇧P</span></button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Identificar cliente (CPF) — armazenado no cupom (client-side) -->
+        <div class="modal" id="modal-cpf" hidden>
+            <div class="modal-card cpf">
+                <header><h2>Identificar cliente (CPF)</h2><button class="btn-fechar" data-fechar aria-label="Fechar">✕</button></header>
+                <div class="modal-body">
+                    <input type="text" id="cpf-input" class="cpf-campo" placeholder="000.000.000-00"
+                           inputmode="numeric" autocomplete="off" maxlength="18">
+                    <div class="row cpf-acoes">
+                        <button type="button" class="btn-secundario grande" id="cpf-sem">Sem CPF</button>
+                        <button type="button" class="btn-primario grande" id="cpf-confirmar">Confirmar</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Último cupom / Reimprimir -->
+        <div class="modal" id="modal-ultimo" hidden>
+            <div class="modal-card ultimo">
+                <header><h2>Último cupom</h2><button class="btn-fechar" data-fechar aria-label="Fechar">✕</button></header>
+                <div class="modal-body">
+                    <div id="ultimo-conteudo" class="ultimo-conteudo">
+                        <p class="ultimo-vazio">Nenhuma venda finalizada nesta sessão.</p>
+                    </div>
                 </div>
             </div>
         </div>

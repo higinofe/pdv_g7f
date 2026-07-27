@@ -18,12 +18,21 @@
     --ok:          #1b6e2c;
     --aviso:       #a35900;
 
-    /* Tipografia escalável: 0.6vw + 9px ≈ 13px@800w, 18px@1920w */
-    --fs-base:    clamp(12px, 0.55vw + 9px, 18px);
-    --fs-pequena: clamp(10px, 0.45vw + 7px, 14px);
-    --fs-titulo:  clamp(15px, 0.85vw + 11px, 22px);
-    --fs-grande:  clamp(20px, 1.6vw + 12px, 36px);
-    --fs-display: clamp(28px, 3.2vw + 12px, 64px);
+    /* Tipografia escalável e SENSÍVEL À ALTURA.
+       Antes a escala era só por largura (vw). Em 1366x768 (tela larga mas
+       baixa) isso inflava as fontes — base ~16,5px, total ~56px — deixando
+       tudo grande e apertado nos 768px de altura. Agora cada tamanho é o
+       min() de um termo por largura e um por altura: a dimensão mais
+       apertada (a altura, em telas 768/720) manda, comprimindo o layout.
+       Em 1080p+ o termo de largura vence e o visual continua generoso.
+       Referência (min largura, min altura):
+         base    1366x768 ≈14,5px · 1920x1080 ≈17,6px
+         display 1366x768 ≈43px   · 1920x1080 ≈58px */
+    --fs-base:    clamp(12px, min(0.5vw + 8px, 1.5vh + 3px), 18px);
+    --fs-pequena: clamp(10px, min(0.4vw + 6px, 1.2vh + 2px), 14px);
+    --fs-titulo:  clamp(14px, min(0.7vw + 8px, 2.0vh + 3px), 22px);
+    --fs-grande:  clamp(18px, min(1.3vw + 9px, 3.6vh + 3px), 36px);
+    --fs-display: clamp(26px, min(2.6vw + 8px, 7.0vh + 3px), 64px);
 
     --pad-card:   clamp(14px, 1.6vw, 28px);
     --gap-pad:    clamp(6px, 0.5vw, 12px);
@@ -1505,3 +1514,608 @@ kbd {
     .layout-venda { gap: 6px; }
     .descricao-area .campo-display { min-height: 36px; }
 }
+
+/* ===========================================================================
+   NOVO LAYOUT — "Split moderno" (handoff G7F PDV)
+   Reskin completo da frente de caixa + overlays (menu, modais, toast).
+   As regras abaixo vêm por último e sobrescrevem o layout antigo.
+   Tokens: navy #0E2C57 · azul #16407C · verde #1F8A5B · vermelho #C0392B
+           âmbar #F6B93B · superfícies #FFF/#F9FAFC/#F4F6F9
+   =========================================================================== */
+:root {
+    --g-navy:    #0E2C57;
+    --g-azul:    #16407C;
+    --g-azul-cl: #EAF1FA;
+    --g-ambar:   #F6B93B;
+    --g-verde:   #1F8A5B;
+    --g-verde-h: #166B46;
+    --g-verm:    #C0392B;
+    --g-verm-h:  #96281C;
+    --g-verm-bg: #FDEEEC;
+    --g-bg:      #F4F6F9;
+    --g-alt:     #F9FAFC;
+    --g-b-forte: #D6DEE8;
+    --g-b-media: #E2E8F0;
+    --g-b-sutil: #EEF2F7;
+    --g-txt:     #33445A;
+    --g-lbl:     #5B6B7E;
+    --g-muted:   #7A8AA0;
+    --g-muted2:  #9AA8BA;
+}
+
+body.app {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--g-bg);
+    color: var(--g-txt);
+    font-family: 'IBM Plex Sans', system-ui, -apple-system, Arial, sans-serif;
+}
+
+.kbd-mono {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px;
+    line-height: 1;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: rgba(255,255,255,.15);
+    color: inherit;
+}
+
+/* ---------------- Topbar (56px, navy) ---------------- */
+body.app .topbar {
+    height: 56px;
+    flex-shrink: 0;
+    background: var(--g-navy);
+    border: none;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 0 20px;
+    color: #fff;
+}
+.tb-brand { display: flex; align-items: center; gap: 12px; }
+.tb-logo {
+    width: 32px; height: 32px;
+    background: var(--g-ambar);
+    border-radius: 8px;
+    display: grid; place-items: center;
+    color: var(--g-navy);
+    font-weight: 700; font-size: 13px;
+}
+.tb-nome { font-size: 16px; font-weight: 700; color: #fff; }
+.tb-nome-ac { color: var(--g-ambar); }
+.tb-divisor { width: 1px; height: 24px; background: rgba(255,255,255,.15); }
+.tb-info { font-size: 13px; color: #9FB6D6; }
+.tb-info strong { color: #fff; font-weight: 700; }
+.tb-spacer { flex: 1; }
+.tb-status-caixa {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 13px; font-weight: 600; color: #7DDBA9;
+}
+.tb-status-bolinha {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: #4ADE80; display: inline-block;
+}
+body.app .relogio {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 13px; color: #9FB6D6;
+    font-variant-numeric: tabular-nums;
+}
+.tb-menu {
+    display: flex; align-items: center; gap: 8px;
+    background: rgba(255,255,255,.1);
+    color: #fff;
+    border: 1px solid rgba(255,255,255,.2);
+    border-radius: 8px;
+    padding: 9px 14px;
+    font-size: 13px; font-weight: 600;
+    cursor: pointer;
+}
+.tb-menu:hover { background: rgba(255,255,255,.2); }
+
+/* sync-status e db-banner adaptados ao topbar escuro */
+body.app .topbar .sync-status {
+    background: rgba(255,255,255,.08);
+    border: 1px solid rgba(255,255,255,.18);
+    border-radius: 8px;
+    padding: 6px 10px;
+    color: #cfe0f4;
+    font-size: 12px; font-weight: 600;
+    display: flex; align-items: center; gap: 7px;
+}
+body.app .topbar .sync-status.online  { color: #7DDBA9; }
+body.app .topbar .sync-status.offline { color: #F5A9A0; }
+body.app .topbar .sync-status .sync-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--g-muted2); }
+body.app .topbar .sync-status.online  .sync-dot { background: #4ADE80; }
+body.app .topbar .sync-status.offline .sync-dot { background: #F87171; }
+body.app .topbar .sync-pendentes {
+    background: var(--g-ambar); color: var(--g-navy);
+    border-radius: 999px; padding: 0 7px; font-size: 11px; font-weight: 700;
+}
+body.app .topbar .db-banner {
+    background: rgba(248,113,113,.16);
+    border: 1px solid rgba(248,113,113,.4);
+    color: #F5A9A0;
+    border-radius: 8px; padding: 6px 10px;
+    font-size: 12px; font-weight: 600; cursor: pointer;
+    display: flex; align-items: center; gap: 6px;
+}
+
+/* ---------------- Corpo: grid split ---------------- */
+body.app .pdv {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    /* Cupom com largura fluida: encolhe em telas estreitas (ex.: 800px de
+       largura) em vez de empurrar a coluna de lançamento. */
+    grid-template-columns: 1fr clamp(300px, 34vw, 440px);
+}
+
+/* Coluna esquerda — lançamento */
+.pdv-entrada {
+    display: flex; flex-direction: column;
+    padding: 22px 24px; gap: 16px;
+    min-height: 0;
+}
+.entrada-campo { display: flex; flex-direction: column; gap: 8px; }
+.entrada-campo > label {
+    font-size: 12px; font-weight: 600;
+    color: var(--g-lbl);
+    letter-spacing: .6px; text-transform: uppercase;
+}
+.entrada-input {
+    height: 64px;
+    background: #fff;
+    border: 2px solid var(--g-azul);
+    border-radius: 12px;
+    padding: 0 20px;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 22px;
+    color: var(--g-navy);
+    outline: none;
+    width: 100%;
+}
+.entrada-input::placeholder { color: var(--g-muted2); font-size: 16px; }
+.entrada-input.modo-comanda {
+    border-color: var(--g-ambar);
+    background: #FFF9EC;
+}
+/* Multiplicador armado ("*2" antes de bipar) — realça o campo em verde. */
+.entrada-input.modo-qtd {
+    border-color: var(--g-verde);
+    background: #EEF9F2;
+}
+
+/* Card do último item */
+.ultimo-card {
+    background: #fff;
+    border: 1px solid var(--g-b-forte);
+    border-radius: 12px;
+    padding: 20px 22px;
+    display: flex; flex-direction: column; gap: 14px;
+}
+.card-label {
+    font-size: 12px; font-weight: 600;
+    color: var(--g-lbl);
+    letter-spacing: .6px; text-transform: uppercase;
+}
+.card-nome {
+    font-size: 32px; font-weight: 700;
+    color: var(--g-navy);
+    min-height: 42px; line-height: 1.15;
+}
+.card-mini { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
+.mini {
+    background: var(--g-bg);
+    border-radius: 10px;
+    padding: 12px 16px;
+    display: flex; flex-direction: column; gap: 4px;
+}
+.mini.destaque { background: var(--g-azul-cl); }
+.mini-label {
+    font-size: 11px; font-weight: 600;
+    color: var(--g-muted);
+    text-transform: uppercase; letter-spacing: .5px;
+}
+.mini.destaque .mini-label { color: var(--g-azul); }
+.mini-valor {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 26px; font-weight: 600;
+    color: var(--g-txt);
+}
+.mini.destaque .mini-valor { color: var(--g-azul); font-weight: 700; }
+
+/* Atalhos rápidos */
+.atalhos-rapidos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.atalho-btn {
+    background: #fff;
+    border: 1px solid var(--g-b-forte);
+    border-radius: 10px;
+    padding: 14px 10px;
+    font-size: 13px; font-weight: 600;
+    color: var(--g-txt);
+    cursor: pointer;
+    display: flex; flex-direction: column; gap: 4px; align-items: center;
+}
+.atalho-btn span {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px; color: var(--g-muted2);
+    background: transparent; padding: 0;
+}
+.atalho-btn:hover { border-color: var(--g-azul); color: var(--g-azul); }
+.atalho-btn.danger:hover { border-color: var(--g-verm); color: var(--g-verm); }
+
+.pdv-entrada-spacer { flex: 1; }
+.pdv-entrada-rodape { font-size: 12px; color: var(--g-muted); }
+.pdv-entrada-rodape strong { color: var(--g-txt); }
+
+/* Badge de comanda ativa (dentro do label do campo de código) */
+.badge-comanda {
+    display: inline-block;
+    margin-left: 8px;
+    background: var(--g-ambar);
+    color: #4A3403;
+    font-weight: 700;
+    text-transform: none; letter-spacing: 0;
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+}
+
+/* Badge do multiplicador armado ("× 2") no label do campo de código */
+.badge-qtd {
+    display: inline-block;
+    margin-left: 8px;
+    background: var(--g-verde);
+    color: #fff;
+    font-weight: 700;
+    text-transform: none; letter-spacing: 0;
+    font-size: 12px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-family: 'IBM Plex Mono', monospace;
+}
+
+/* Coluna direita — cupom */
+.pdv-cupom {
+    background: #fff;
+    border-left: 1px solid var(--g-b-forte);
+    display: flex; flex-direction: column;
+    min-height: 0;
+}
+.cupom-head {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--g-b-sutil);
+    display: flex; align-items: center; justify-content: space-between;
+}
+.cupom-titulo { font-size: 14px; font-weight: 700; color: var(--g-navy); }
+.cupom-meta { font-size: 12px; color: var(--g-muted); }
+.cupom-lista { flex: 1; overflow-y: auto; min-height: 0; padding: 6px 0; }
+.cupom-vazio { padding: 40px 20px; text-align: center; color: var(--g-muted2); font-size: 14px; }
+.cupom-linha {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 20px;
+    border-bottom: 1px solid var(--g-bg);
+    cursor: pointer;
+    animation: fadeUpItem .2s ease;
+}
+@keyframes fadeUpItem { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+.cupom-linha.selecionado { background: var(--g-azul-cl); }
+.cupom-linha:hover { background: var(--g-alt); }
+.cupom-seq {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 12px; color: var(--g-muted2); width: 26px; flex-shrink: 0;
+}
+.cupom-desc { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cupom-nome {
+    font-size: 14px; font-weight: 600; color: var(--g-txt);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cupom-sub { font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: var(--g-muted); }
+.cupom-valor {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 15px; font-weight: 600; color: var(--g-navy);
+    flex-shrink: 0;
+}
+.cupom-rodape {
+    border-top: 1px solid var(--g-b-forte);
+    padding: 16px 20px;
+    display: flex; flex-direction: column; gap: 12px;
+    background: var(--g-alt);
+}
+.cupom-total-linha { display: flex; align-items: baseline; justify-content: space-between; }
+.cupom-total-label {
+    font-size: 13px; font-weight: 600; color: var(--g-lbl);
+    text-transform: uppercase; letter-spacing: .6px;
+}
+.cupom-total-valor {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 38px; font-weight: 700; color: var(--g-navy);
+}
+.btn-pagamento {
+    background: var(--g-verde);
+    color: #fff; border: none;
+    border-radius: 10px; padding: 16px;
+    font-size: 17px; font-weight: 700; cursor: pointer;
+}
+.btn-pagamento:hover { background: var(--g-verde-h); }
+
+/* ---------------- Menu overlay (F2) ---------------- */
+.modal-menu { background: rgba(10,24,44,.55); }
+.menu-painel {
+    width: 880px; max-width: 92vw; max-height: 88vh; overflow-y: auto;
+    background: #fff;
+    border-radius: 16px;
+    padding: 26px 28px;
+    box-shadow: 0 30px 80px rgba(0,0,0,.35);
+    animation: slideUp .18s ease-out;
+}
+.menu-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+.menu-head h2 { font-size: 20px; font-weight: 700; color: var(--g-navy); }
+.menu-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.menu-grid button {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: var(--g-alt);
+    border: 1px solid var(--g-b-media);
+    border-radius: 10px;
+    padding: 14px 16px;
+    font-size: 14px; font-weight: 600; color: var(--g-txt);
+    cursor: pointer; text-align: left;
+}
+.menu-grid button:hover { border-color: var(--g-azul); background: var(--g-azul-cl); color: var(--g-azul); }
+.menu-grid button span {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px; color: var(--g-muted2);
+    background: #fff; border: 1px solid var(--g-b-media);
+    border-radius: 5px; padding: 2px 6px;
+    flex-shrink: 0;
+}
+.menu-extra { margin-top: 10px; padding-top: 14px; border-top: 1px dashed var(--g-b-media); }
+
+/* ---------------- Modais compartilhados (reskin) ---------------- */
+.modal { background: rgba(10,24,44,.55); }
+.modal-card {
+    border: none;
+    border-radius: 16px;
+    box-shadow: 0 30px 80px rgba(0,0,0,.35);
+    background: #fff;
+}
+.modal-card header {
+    background: #fff;
+    border-bottom: 1px solid var(--g-b-sutil);
+    padding: 20px 24px;
+}
+.modal-card h2 { color: var(--g-navy); font-size: 18px; font-weight: 700; }
+.btn-fechar {
+    background: var(--g-bg);
+    border-radius: 8px;
+    width: 32px; height: 32px;
+    font-size: 15px; color: var(--g-lbl);
+    display: grid; place-items: center;
+}
+.btn-fechar:hover { background: var(--g-b-media); opacity: 1; }
+.modal-body { padding: 22px 24px; gap: 16px; color: var(--g-txt); }
+.modal-body label { color: var(--g-lbl); font-weight: 600; }
+.modal-body input[type="text"],
+.modal-body input[type="password"],
+.modal-body input[type="email"],
+.modal-body input[type="number"],
+.modal-body input[type="url"],
+.modal-body input[type="tel"],
+.modal-body select {
+    background: #fff;
+    border: 1px solid var(--g-b-forte);
+    border-radius: 10px;
+    color: var(--g-txt);
+    padding: 12px 14px;
+}
+.modal-body input:focus, .modal-body select:focus {
+    border-color: var(--g-azul);
+    box-shadow: 0 0 0 2px rgba(22,64,124,.2);
+}
+.modal-body .hint { color: var(--g-muted); }
+
+/* Botões */
+.btn-primario, .btn-secundario {
+    border-radius: 10px;
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 700;
+    border: none;
+}
+.btn-primario { background: var(--g-azul); color: #fff; }
+.btn-primario:hover { background: var(--g-navy); filter: none; }
+.btn-primario.grande { padding: 14px; font-size: 15px; }
+.btn-secundario {
+    background: var(--g-bg);
+    color: var(--g-txt);
+    border: 1px solid var(--g-b-media);
+}
+.btn-secundario:hover { background: var(--g-b-media); filter: none; }
+.btn-primario.perigoso { background: var(--g-verm); color: #fff; }
+.btn-primario.perigoso:hover { background: var(--g-verm-h); filter: none; }
+
+/* Finalizar venda = verde · Confirmar fechamento = vermelho */
+#btn-finalizar-pedido { background: var(--g-verde); }
+#btn-finalizar-pedido:hover { background: var(--g-verde-h); }
+#fc-confirmar { background: var(--g-verm); }
+#fc-confirmar:hover { background: var(--g-verm-h); }
+
+/* Formas de pagamento (chips) */
+.formas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.formas .forma {
+    border: 2px solid var(--g-b-media);
+    background: #fff;
+    color: var(--g-lbl);
+    border-radius: 10px;
+    padding: 14px 10px;
+    font-size: 14px; font-weight: 700;
+    cursor: pointer;
+    display: flex; flex-direction: column; gap: 4px; align-items: center;
+}
+.formas .forma:hover { border-color: var(--g-azul); }
+.formas .forma.selecionada {
+    border-color: var(--g-azul);
+    background: var(--g-azul-cl);
+    color: var(--g-azul);
+}
+.formas .forma .kbd-inline { background: var(--g-bg); color: var(--g-muted); }
+
+.pag-resumo {
+    background: var(--g-navy);
+    border-radius: 10px;
+    padding: 14px 18px;
+    color: #fff;
+    display: flex; flex-direction: column; gap: 6px;
+}
+.pag-resumo-linha { display: flex; justify-content: space-between; align-items: baseline; }
+.pag-resumo-linha span { color: #9FB6D6; font-size: 13px; }
+.pag-resumo-linha strong { font-family: 'IBM Plex Mono', monospace; font-size: 18px; }
+.pag-resumo-linha.pag-total-linha strong { font-size: 26px; font-weight: 700; }
+.pag-resumo-linha.pag-total-linha { border-top: 1px solid rgba(255,255,255,.15); padding-top: 8px; margin-top: 2px; }
+.pag-resumo-linha.troco strong { color: #7DDBA9; }
+/* Campo de desconto editável dentro do F4 */
+.pag-desc-linha .pag-desc-controle { display: flex; align-items: center; gap: 10px; }
+.pag-desc-linha #pag-desconto {
+    width: 88px; height: 30px;
+    border: 1px solid rgba(255,255,255,.25);
+    background: rgba(255,255,255,.10);
+    border-radius: 8px; padding: 0 10px;
+    color: #fff; text-align: right;
+    font-family: 'IBM Plex Mono', monospace; font-size: 15px;
+}
+.pag-desc-linha #pag-desconto:focus { outline: none; border-color: var(--g-ambar); background: rgba(255,255,255,.18); }
+.pag-desc-linha #pag-desconto-val { color: var(--g-ambar); font-size: 15px; }
+.pag-resumo-linha small { color: #7A8AA0; font-size: 11px; }
+.pag-resumo-linha.falta.zerada { opacity: .5; }
+.pag-lista { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.pag-lista li {
+    display: flex; align-items: center; gap: 10px;
+    background: var(--g-alt);
+    border: 1px solid var(--g-b-sutil);
+    border-radius: 10px; padding: 10px 14px;
+}
+.pag-lista .pag-valor { margin-left: auto; font-family: 'IBM Plex Mono', monospace; font-weight: 700; color: var(--g-navy); }
+.pag-lista .pag-remover { background: none; border: none; color: var(--g-verm); font-size: 18px; cursor: pointer; }
+
+/* CPF */
+.cpf-campo {
+    height: 52px;
+    border: 1px solid var(--g-b-forte) !important;
+    border-radius: 10px;
+    padding: 0 16px !important;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 22px !important; text-align: center;
+    color: var(--g-navy) !important;
+    background: #fff !important;
+}
+.cpf-acoes { gap: 10px; }
+.cpf-acoes button { flex: 1; }
+
+/* Último cupom / recibo */
+.ultimo-recibo { display: flex; flex-direction: column; }
+.ultimo-linha {
+    display: flex; justify-content: space-between; gap: 12px;
+    font-family: 'IBM Plex Mono', monospace; font-size: 14px;
+    color: var(--g-txt);
+    border-bottom: 1px dashed var(--g-b-media);
+    padding: 8px 2px;
+}
+.ultimo-total {
+    display: flex; justify-content: space-between;
+    font-size: 16px; font-weight: 700; color: var(--g-navy);
+    padding-top: 8px;
+}
+.ultimo-total span:last-child { font-family: 'IBM Plex Mono', monospace; }
+.ultimo-vazio { color: var(--g-muted2); font-size: 14px; text-align: center; padding: 12px; }
+
+/* ---------------- Toast (navy, centralizado embaixo) ---------------- */
+body.app .toast-wrap {
+    left: 50%; right: auto; bottom: 28px;
+    transform: translateX(-50%);
+    align-items: center;
+}
+body.app .toast {
+    background: var(--g-navy);
+    color: #fff;
+    border: none;
+    border-left: 4px solid var(--g-navy);
+    border-radius: 10px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.3);
+    font-size: 14px; font-weight: 600;
+}
+body.app .toast.sucesso { border-left-color: #4ADE80; }
+body.app .toast.erro    { border-left-color: #F87171; }
+body.app .toast.aviso   { border-left-color: var(--g-ambar); }
+
+/* Calculadora — teclado no estilo do design */
+.modal-card.calc .calc-display {
+    background: var(--g-navy);
+    color: #fff;
+    font-family: 'IBM Plex Mono', monospace;
+    border-radius: 10px;
+    text-align: right;
+    padding: 16px 18px;
+    font-size: 30px;
+}
+.modal-card.calc .calc-keys button {
+    font-family: 'IBM Plex Mono', monospace;
+    border: 1px solid var(--g-b-media);
+    background: #fff;
+    border-radius: 10px;
+}
+.modal-card.calc .calc-keys button.op { background: var(--g-bg); }
+.modal-card.calc .calc-keys button.igual { background: var(--g-azul); color: #fff; border-color: var(--g-azul); }
+
+/* Responsividade: só empilha o cupom embaixo em telas MUITO estreitas.
+   Antes era 1100px — isso empilhava indevidamente em 800x600/1024x768
+   (kiosk), que é justamente onde queremos cupom ao lado. */
+@media (max-width: 680px) {
+    body.app .pdv { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
+    .pdv-cupom { border-left: none; border-top: 1px solid var(--g-b-forte); max-height: 42vh; }
+}
+
+/* ===========================================================================
+   COMPACTAÇÃO POR ALTURA (fit em 800x600 → 1366x768 → 1920)
+   O layout foi desenhado para 1366x768; em telas baixas (kiosk 800x600) as
+   alturas/paddings fixos estouravam a coluna esquerda e escondiam os
+   atalhos (Consulta preço / Cancelar item…). Aqui tudo escala com vh via
+   clamp(), então o conteúdo sempre cabe e os botões permanecem visíveis.
+   =========================================================================== */
+body.app .topbar { height: clamp(44px, 7vh, 56px); }
+
+.pdv-entrada {
+    padding: clamp(10px, 2.2vh, 22px) clamp(14px, 1.6vw, 24px);
+    gap: clamp(8px, 1.6vh, 16px);
+}
+.entrada-campo { gap: clamp(4px, 1vh, 8px); }
+.entrada-input {
+    height: clamp(46px, 8vh, 64px);
+    font-size: clamp(18px, 2.6vh, 22px);
+}
+
+.ultimo-card {
+    padding: clamp(10px, 1.8vh, 20px) clamp(14px, 1.6vw, 22px);
+    gap: clamp(8px, 1.4vh, 14px);
+}
+.card-nome {
+    font-size: clamp(20px, 3.4vh, 32px);
+    min-height: clamp(24px, 4vh, 42px);
+}
+.card-mini { gap: clamp(8px, 1.2vw, 14px); }
+.mini { padding: clamp(8px, 1.4vh, 12px) clamp(10px, 1.2vw, 16px); }
+.mini-valor { font-size: clamp(17px, 2.6vh, 26px); }
+
+.atalhos-rapidos { gap: clamp(8px, 1vw, 12px); }
+.atalho-btn {
+    padding: clamp(8px, 1.6vh, 14px) 8px;
+    font-size: clamp(11px, 1.6vh, 13px);
+}
+
+.cupom-head { padding: clamp(10px, 1.6vh, 16px) 20px; }
+.cupom-rodape {
+    padding: clamp(10px, 1.8vh, 16px) 20px;
+    gap: clamp(8px, 1.4vh, 12px);
+}
+.cupom-total-valor { font-size: clamp(26px, 4.4vh, 38px); }
