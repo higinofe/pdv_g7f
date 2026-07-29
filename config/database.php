@@ -43,8 +43,12 @@ return [
         'banco'    => (string) Env::get('PDV_SERVIDOR_BANCO',   'pdv'),
         'usuario'  => (string) Env::get('PDV_SERVIDOR_USUARIO', 'pdv'),
         'senha'    => (string) Env::get('PDV_SERVIDOR_SENHA',   ''),
-        // Connect timeout: cliente espera no máximo isso pra falhar e cair em offline.
-        'timeout'  => (int)    Env::get('PDV_SERVIDOR_TIMEOUT', 5),
+        // Connect timeout: cliente espera no máximo isso pra falhar e cair em
+        // offline. Curto de propósito — numa LAN saudável o connect leva ~2 ms,
+        // então qualquer coisa acima de 1-2 s só serve pra travar o caixa
+        // quando o central está desligado. Quem absorve a espera repetida é a
+        // marca de offline no Database (TTL_CENTRAL_OFFLINE), não este valor.
+        'timeout'  => (int)    Env::get('PDV_SERVIDOR_TIMEOUT', 2),
         // pdo_mysql pode não estar instalado (PDV em modo standalone ou ambiente
         // dev) — só incluímos a opção MYSQL_ATTR_INIT_COMMAND quando o driver está
         // disponível, caso contrário a constante nem existe e o require quebra.

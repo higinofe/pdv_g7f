@@ -50,6 +50,18 @@ class Database
     private const CHAVE_SCHEMA_VERSAO = 'schema_versao';
 
     /**
+     * Por quantos segundos, após uma falha, o PDV cliente para de tentar
+     * conectar no central e vai direto para contingência.
+     *
+     * Existe porque um central DESLIGADO dropa os pacotes: o connect só falha
+     * no timeout, e sem esta marca cada request do caixa esperava esse tempo
+     * inteiro (medido: 5.006 ms por request). O contrário de uma contingência
+     * transparente.
+     */
+    private const TTL_CENTRAL_OFFLINE   = 30;
+    private const CHAVE_CENTRAL_OFFLINE = 'runtime.central_offline';
+
+    /**
      * Conexão principal de runtime — usada por todos os Models.
      * Inicializa idempotentemente:
      *   1. Resolve a config (role, hosts, paths).
@@ -97,9 +109,21 @@ class Database
             return self::$primaria;
         }
 
-        // role = cliente
+        // role = cliente.
+        // Se o central falhou há pouco, NÃO tenta de novo: quando a máquina
+        // está desligada os pacotes são dropados e o connect só falha no
+        // timeout, travando CADA request por segundos. A marca no SQLite local
+        // sobrevive entre requests e é o que mantém o caixa usável na queda.
+        if (($suprimido = self::marcaOfflineVigente(self::alvo($cfg['mysql']))) !== null) {
+            self::$erroConexao = $suprimido;
+            self::$primaria    = self::$local;
+            self::$modo        = self::MODO_CLIENTE_OFFLINE;
+            return self::$primaria;
+        }
+
         $pdo = self::abrirMysql($cfg['mysql']);
         if ($pdo !== null) {
+            self::limparMarcaOffline();
             self::$primaria = $pdo;
             self::$modo     = self::MODO_CLIENTE_ONLINE;
             // Cliente NÃO aplica schema no servidor — o servidor é quem cria
@@ -110,6 +134,7 @@ class Database
         // Cliente sem conexão: cai pra SQLite local em modo offline.
         // Vendas conseguem continuar (status='pendente' → drenado quando
         // reconectar); produtos ficam limitados ao cache local.
+        self::marcarOffline(self::alvo($cfg['mysql']), self::$erroConexao);
         Logger::alerta('PDV cliente em modo OFFLINE (MariaDB indisponível)', [
             'host'  => $cfg['mysql']['host'],
             'porta' => $cfg['mysql']['porta'],
@@ -118,6 +143,102 @@ class Database
         self::$primaria = self::$local;
         self::$modo     = self::MODO_CLIENTE_OFFLINE;
         return self::$primaria;
+    }
+
+    // -----------------------------------------------------------------
+    // Marca de "central offline" — persistida no SQLite local
+    // -----------------------------------------------------------------
+
+    /** Identifica o central visado — a marca de offline vale só para ele. */
+    private static function alvo(array $mysqlCfg): string
+    {
+        return sprintf('%s:%d/%s', $mysqlCfg['host'], (int) $mysqlCfg['porta'], $mysqlCfg['banco']);
+    }
+
+    /**
+     * Mensagem a usar quando a tentativa de conectar deve ser SUPRIMIDA por
+     * causa de uma falha recente; null quando é hora de tentar de novo.
+     *
+     * O ciclo: a primeira falha paga o timeout e grava a marca; pelos próximos
+     * TTL_CENTRAL_OFFLINE segundos todo request entra em contingência
+     * instantaneamente; passado o TTL, um request volta a sondar. Com timeout
+     * de 2 s e TTL de 30 s, o custo de um central desligado cai de "alguns
+     * segundos em cada clique" para "uma sondagem de 2 s a cada 30 s".
+     *
+     * A marca é vinculada ao ALVO (host:porta/banco): se o operador corrigir o
+     * IP do central em Configurações, a marca antiga não se aplica e o PDV
+     * sonda na hora. Sem isso ele responderia "ainda offline" por até 30 s
+     * depois da correção, fazendo o operador achar que não funcionou.
+     */
+    private static function marcaOfflineVigente(string $alvo): ?string
+    {
+        $bruto = self::lerMarcaOffline();
+        if ($bruto === null) return null;
+        if ($bruto['alvo'] !== $alvo) return null;
+
+        $restante = $bruto['ate'] - time();
+        if ($restante <= 0) return null;
+
+        return sprintf(
+            '%s [nova tentativa suprimida para não travar o caixa; o PDV volta a sondar em %ds]',
+            $bruto['erro'] !== '' ? $bruto['erro'] : 'PDV servidor não respondeu na última tentativa.',
+            $restante
+        );
+    }
+
+    /** @return array{ate:int,erro:string,alvo:string}|null */
+    private static function lerMarcaOffline(): ?array
+    {
+        try {
+            $stmt = self::pdoLocal()->prepare('SELECT valor FROM configuracoes WHERE chave = ?');
+            $stmt->execute([self::CHAVE_CENTRAL_OFFLINE]);
+            $valor = $stmt->fetchColumn();
+            if ($valor === false) return null;
+
+            $dados = json_decode((string) $valor, true);
+            if (!is_array($dados) || !isset($dados['ate'])) return null;
+
+            return [
+                'ate'  => (int) $dados['ate'],
+                'erro' => (string) ($dados['erro'] ?? ''),
+                'alvo' => (string) ($dados['alvo'] ?? ''),
+            ];
+        } catch (\Throwable $e) {
+            // Sem a marca o comportamento é o antigo (tenta e espera o
+            // timeout) — degrada, não quebra.
+            return null;
+        }
+    }
+
+    private static function marcarOffline(string $alvo, ?string $erro): void
+    {
+        try {
+            self::pdoLocal()
+                ->prepare('REPLACE INTO configuracoes (chave, valor, atualizado_em) VALUES (?, ?, ?)')
+                ->execute([
+                    self::CHAVE_CENTRAL_OFFLINE,
+                    json_encode([
+                        'ate'  => time() + self::TTL_CENTRAL_OFFLINE,
+                        'erro' => (string) $erro,
+                        'alvo' => $alvo,
+                    ], JSON_UNESCAPED_UNICODE),
+                    self::now(),
+                ]);
+        } catch (\Throwable $e) {
+            // Idem: não conseguir gravar a marca só devolve o comportamento antigo.
+        }
+    }
+
+    /** Remove a marca — chamado ao conectar com sucesso e no reconnect manual. */
+    private static function limparMarcaOffline(): void
+    {
+        try {
+            self::pdoLocal()
+                ->prepare('DELETE FROM configuracoes WHERE chave = ?')
+                ->execute([self::CHAVE_CENTRAL_OFFLINE]);
+        } catch (\Throwable $e) {
+            // silencioso de propósito
+        }
     }
 
     /**
@@ -213,8 +334,16 @@ class Database
         $cfg = self::config();
         if ($cfg['role'] !== 'cliente') return self::estaDisponivel();
 
+        // Reconexão é sempre pedido EXPLÍCITO (botão da UI, drenagem do
+        // outbox), então ignora a marca de offline: responder "ainda offline"
+        // a partir do cache faria o botão mentir para o operador.
+        self::limparMarcaOffline();
+
         $pdo = self::abrirMysql($cfg['mysql']);
-        if ($pdo === null) return false;
+        if ($pdo === null) {
+            self::marcarOffline(self::alvo($cfg['mysql']), self::$erroConexao);
+            return false;
+        }
 
         self::$primaria = $pdo;
         self::$modo     = self::MODO_CLIENTE_ONLINE;
