@@ -95,6 +95,13 @@ input, button, select, textarea, output {
     color: #333;
     background: #fff;
 }
+/* Sem esta linha o painel NUNCA some: `display: grid` acima vence o
+   `display: none` que o atributo `hidden` aplica pela folha do navegador. E como
+   ele é `absolute; inset: 0` com fundo branco, e vem depois dos slides no DOM,
+   ficava cobrindo o slideshow inteiro — a tela inicial era um retângulo branco
+   com o nome do PDV, mesmo com as imagens carregadas e trocando por baixo.
+   Mesma guarda que .modal[hidden] e .loading[hidden] já tinham. */
+.splash-fallback[hidden] { display: none; }
 .splash-fallback h1 {
     font-size: var(--fs-grande);
     font-weight: 800;
@@ -142,6 +149,47 @@ input, button, select, textarea, output {
     font-weight: 600;
     flex-wrap: wrap;
 }
+/* ===========================================================
+   Variante CAIXA FECHADO — arte full-bleed.
+   ===========================================================
+   As artes de `assets/img/caixa_fechado/` são 16:9 com a mensagem e a moldura
+   desenhadas dentro da imagem. No layout padrão a splash é `1fr auto`, então o
+   palco fica MAIS LARGO que 16:9 (a barra come a altura) e o `cover` corta
+   ~37px em cima e embaixo da arte original — o suficiente para decepar a moldura
+   da 04 e as linhas de vapor da 01.
+
+   Aqui o palco ocupa a tela inteira, que no kiosk é 1366×768 — exatamente 16:9,
+   ou seja corte ZERO — e a barra passa a flutuar sobre a imagem com degradê. A
+   faixa cobre só os ~8% de baixo, abaixo de qualquer elemento desenhado.
+
+   Só vale para este conjunto: os slides institucionais são fundo, não arte com
+   texto, e continuam no layout de duas fileiras. */
+.splash.caixa-fechado {
+    grid-template-rows: 1fr;
+    background: #000;
+}
+.splash.caixa-fechado .splash-stage {
+    grid-row: 1;
+    background: #000;
+}
+.splash.caixa-fechado .splash-cta {
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    z-index: 3;
+    /* Degradê em vez de preto sólido: a arte continua visível atrás da faixa e
+       a transição não vira uma linha reta cortando a foto. */
+    background: linear-gradient(to top,
+                rgba(0,0,0,.88) 0%, rgba(0,0,0,.72) 55%, rgba(0,0,0,0) 100%);
+    padding-top: clamp(18px, 3.2vh, 44px);
+}
+/* A arte já diz "CAIXA FECHADO" em letra garrafal: repetir no badge só disputa
+   atenção com ela. Fica o essencial — relógio, como agir, e qual caixa é. */
+.splash.caixa-fechado .splash-estado-caixa { display: none; }
+/* As barras de progresso ficam no topo, exatamente onde as artes têm moldura e
+   ornamento — viram traço branco solto no meio do desenho. O relógio na faixa de
+   baixo já mostra que a tela está viva, então aqui elas só custam. */
+.splash.caixa-fechado .splash-progress { display: none; }
+
 .splash-relogio {
     font-variant-numeric: tabular-nums;
     font-size: var(--fs-titulo);

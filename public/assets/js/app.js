@@ -91,6 +91,12 @@ async function inicializarSplash() {
         const r = await api.slidesListar();
         slides = r.slides || [];
         if (r.intervalo_ms) intervaloMs = r.intervalo_ms;
+        // Com o caixa fechado o endpoint devolve a arte de "CAIXA FECHADO", que
+        // é 16:9 com a mensagem desenhada dentro. A classe troca o layout para
+        // full-bleed (sem corte) e faz a barra inferior flutuar sobre a imagem.
+        if (r.conjunto === 'caixa_fechado') {
+            document.getElementById('splash')?.classList.add('caixa-fechado');
+        }
     } catch {
         // sem internet com o backend local: segue com fundo branco
     }
