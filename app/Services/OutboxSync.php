@@ -264,14 +264,46 @@ class OutboxSync
             return (int) $s['sessao_central_id'];
         }
 
+        // Drenagem interrompida no meio: se uma tentativa anterior já inseriu a
+        // sessão no central mas morreu antes de gravar `sessao_central_id` aqui,
+        // o uuid a reencontra e a linha é adotada em vez de duplicada.
+        //
+        // Vale mais do que parece: com o índice único em `uuid`, sem esta busca a
+        // retentativa passaria a bater na constraint e a drenagem daquele terminal
+        // ficaria travada para sempre. Antes da Fase 8 ela criava uma sessão
+        // duplicada em silêncio — errado dos dois jeitos, agora é auto-curável.
+        if (!empty($s['uuid'])) {
+            $st = $servidor->prepare('SELECT id FROM sessoes_caixa WHERE uuid = ? LIMIT 1');
+            $st->execute([$s['uuid']]);
+            $existente = (int) ($st->fetchColumn() ?: 0);
+            if ($existente > 0) {
+                $local->prepare('UPDATE sessoes_caixa SET sessao_central_id = ? WHERE id = ?')
+                      ->execute([$existente, $sessaoLocalId]);
+                Logger::alerta('Sessão já existia no central — adotada pelo uuid', [
+                    'sessao_local_id'   => $sessaoLocalId,
+                    'sessao_central_id' => $existente,
+                    'motivo'            => 'drenagem anterior inseriu a sessão e não gravou o vínculo',
+                ]);
+                return $existente;
+            }
+        }
+
         // Replica a sessão. Copia também o estado de envio do fechamento ao ERP:
         // se o terminal já fechou e transmitiu durante a queda (ele pode ter
         // internet mesmo sem o central), o central precisa saber para não
         // reenviar o mesmo fechamento.
+        // `uuid` viaja junto com a linha — é o que mantém a chave de idempotência
+        // do fechamento estável apesar do id novo aqui no central. Sem isso, o
+        // central recalcularia o uuid pelo id dele e o ERP receberia o mesmo
+        // fechamento como se fosse outro.
+        //
+        // ⚠️ Ao mexer nesta lista, confira os índices posicionais usados no catch
+        // abaixo ($valores[10] = fechado_em, [11] = status). Colunas novas vão no
+        // FIM justamente para não deslocá-los.
         $colunas = 'pdv_id, pdv_nome, operador_id, operador_fechamento_id, valor_abertura,
                     valor_fechamento, valor_informado, diferenca, observacao,
                     aberto_em, fechado_em, status, dados_fechamento,
-                    enviado_erp_em, numero_fechamento_erp';
+                    enviado_erp_em, numero_fechamento_erp, uuid';
         $valores = [
             $s['pdv_id'], $s['pdv_nome'] ?? null, $s['operador_id'],
             $s['operador_fechamento_id'] ?? null, $s['valor_abertura'],
@@ -280,9 +312,10 @@ class OutboxSync
             $s['aberto_em'], $s['fechado_em'] ?? null, $s['status'],
             $s['dados_fechamento'] ?? null,
             $s['enviado_erp_em'] ?? null, $s['numero_fechamento_erp'] ?? null,
+            $s['uuid'] ?? null,
         ];
         $sql = "INSERT INTO sessoes_caixa ({$colunas})
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
         try {
             $servidor->prepare($sql)->execute($valores);

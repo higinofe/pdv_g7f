@@ -153,6 +153,29 @@ as vendas de antes da queda estão no central e as da queda estão no local, ent
 fechar espera. Sessão inteiramente local pode fechar normalmente, porque todos os dados dela
 estão do mesmo lado.
 
+## 6c. O `uuid` do fechamento (Fase 8)
+
+`sessoes_caixa.uuid` é a chave de idempotência do fechamento no ERP. Nasce na **abertura** da
+sessão, aleatório, e viaja junto com a linha na replicação — como `vendas.uuid`.
+
+Antes era derivado de `(pdv_id + id da sessão)` na hora do envio, e `FechamentoSync` **regenera
+o snapshot a cada tentativa**, então o uuid era recalculado com o id do banco primário do
+momento. Dois defeitos opostos ao mesmo tempo:
+
+| | |
+|---|---|
+| Mesmo fechamento, uuids diferentes | Depois da replicação o central usa o id dele → o ERP recebe duplicata, justo quando a deduplicação era necessária |
+| Fechamentos diferentes, uuid igual | Id local e id central colidem (§6b: local 1..13, central 1..1) → o ERP responde 200 com o fechamento antigo e o novo **desaparece sem erro** |
+
+`Caixa::uuidPorSessao()` continua existindo, mas **só** para o backfill e o fallback de sessões
+antigas: o valor dela é o que o ERP já recebeu naqueles fechamentos, então nada transmitido
+troca de chave.
+
+Efeito colateral do índice único: uma drenagem que insere a sessão no central e morre antes de
+gravar `sessao_central_id` bateria na constraint para sempre. Por isso `resolverSessaoNoCentral`
+procura pelo uuid antes de inserir e **adota** a linha existente. Antes da Fase 8 esse mesmo
+cenário criava sessão duplicada em silêncio.
+
 ## 7. Contingência
 
 Quando o central não responde, o PDV grava uma **marca de offline** no SQLite local (TTL 30 s,
@@ -240,3 +263,5 @@ default `001` — dois terminais iguais fariam um enxergar o caixa aberto do out
 | **v7 — performance** | 214 ms → 2,9 ms de bootstrap; 5.006 ms → 3 ms na contingência |
 | **v7 — falhas** | Antes: todo `>= 400` reenviado a cada 2 min, sem teto. Agora: classificado por origem do defeito, com teto |
 | **v7 — idempotência** | `uuid` gerado na criação e imutável na replicação; antes derivava do id e mudava justo quando a deduplicação era necessária |
+| **v7 — Fase 7** | Fila do ERP deixou de falhar em silêncio: banner na topbar e tela de vendas rejeitadas (<kbd>Ctrl</kbd>+<kbd>J</kbd>) |
+| **v7 — Fase 8** | O `uuid` do **fechamento** também parou de derivar do id da sessão — mesma classe de furo das vendas, com um agravante: o id colidia entre os dois bancos e sumia fechamento sem erro (§6c) |

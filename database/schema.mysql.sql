@@ -73,6 +73,10 @@ CREATE TABLE IF NOT EXISTS sessoes_caixa (
     aberto_em             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     fechado_em            DATETIME DEFAULT NULL,
     status                VARCHAR(20) NOT NULL DEFAULT 'aberta',
+    -- Chave de idempotência do fechamento no ERP: gerada na abertura da sessão e
+    -- imutável, inclusive na replicação (que atribui id novo). Ver o comentário
+    -- longo em schema.sql.
+    uuid                  VARCHAR(36) DEFAULT NULL,
     -- Snapshot JSON do fechamento (gerado por Caixa::snapshotFechamento)
     dados_fechamento      LONGTEXT DEFAULT NULL,
     enviado_erp_em        DATETIME DEFAULT NULL,
@@ -84,6 +88,9 @@ CREATE TABLE IF NOT EXISTS sessoes_caixa (
     pdv_id_aberta         VARCHAR(64) GENERATED ALWAYS AS
         (CASE WHEN status = 'aberta' THEN pdv_id ELSE NULL END) VIRTUAL,
     UNIQUE KEY uniq_sessao_aberta_por_pdv (pdv_id_aberta),
+    -- No MySQL o UNIQUE já ignora NULLs, então não precisa ser parcial como no
+    -- SQLite: sessões pré-migração convivem até o backfill.
+    UNIQUE KEY uniq_sessoes_uuid (uuid),
     INDEX idx_sessoes_status (pdv_id, status),
     FOREIGN KEY (operador_id)            REFERENCES operadores(id),
     FOREIGN KEY (operador_fechamento_id) REFERENCES operadores(id)

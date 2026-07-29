@@ -66,6 +66,17 @@ CREATE TABLE IF NOT EXISTS sessoes_caixa (
     aberto_em             TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     fechado_em            TEXT,
     status                TEXT NOT NULL DEFAULT 'aberta',     -- aberta | fechada
+    -- Chave de idempotência do FECHAMENTO no ERP. Gerada na ABERTURA da sessão,
+    -- aleatória, e imutável dali em diante — inclusive quando a sessão é
+    -- replicada pro central, que lhe atribui um id novo.
+    --
+    -- Antes era derivada de (pdv_id + id da sessão) na hora do envio, e o id vem
+    -- do banco que estiver primário. Isso dava dois defeitos opostos: o MESMO
+    -- fechamento saía com uuid diferente depois da replicação (duplicata no
+    -- ERP), e fechamentos DIFERENTES colidiam quando um id local coincidia com
+    -- um id central do mesmo PDV — aí o ERP tratava o novo como duplicata e o
+    -- engolia. É o mesmo furo que `vendas.uuid` fechou na rodada 3.
+    uuid                  TEXT,
     -- Histórico completo do fechamento (JSON) gerado por Caixa::snapshotFechamento.
     -- Inclui vendas, itens, pagamentos, movimentos, operadores e totais. Mantido
     -- aqui (e não computado on-the-fly no envio) para garantir auditoria pontual.
@@ -81,6 +92,10 @@ CREATE TABLE IF NOT EXISTS sessoes_caixa (
 
 CREATE INDEX IF NOT EXISTS idx_sessoes_status ON sessoes_caixa (pdv_id, status);
 CREATE INDEX IF NOT EXISTS idx_sessoes_central ON sessoes_caixa (sessao_central_id);
+-- Único, senão dois fechamentos poderiam compartilhar chave e o ERP deduplicaria
+-- caixa legítimo. Parcial porque sessões anteriores à migração ficam NULL até o
+-- backfill (mesmo desenho de uniq_vendas_uuid).
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_sessoes_uuid ON sessoes_caixa (uuid) WHERE uuid IS NOT NULL;
 
 -- Configurações persistentes do PDV (chave/valor). Usada hoje só para o hash
 -- da senha de admin (autorização de ações sensíveis). Mantida genérica

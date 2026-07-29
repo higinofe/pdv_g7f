@@ -226,13 +226,31 @@ Enviado ao fechar o caixa. Payload é o snapshot completo da sessão, gerado pel
 
 | | |
 |---|---|
-| Idempotência | campo `uuid` no corpo, derivado do `pdv_id` da sessão |
+| Idempotência | campo `uuid` no corpo. **UUID v4 aleatório, gerado na abertura da sessão e imutável** — inclusive quando a sessão é replicada para o central, que lhe dá um id novo |
 | `vendas[].id_local` | id da venda no PDV de origem |
 | `vendas[].numero_pedido_erp` | inteiro quando o valor é todo dígito (ver §4) |
 | Duplicata | `200` com `data: {numero_fechamento, id, uuid}` — shape atual serve |
 | Retry | mesmo modelo das vendas, **sem teto** neste caminho (contador `tentativas_envio` é informativo) |
 
 O PDV lê `data.numero_fechamento` → `data.numero` → `data.id`.
+
+### O `uuid` do fechamento deixou de ser derivado do id
+
+Até a Fase 8 o uuid saía de `sha256(pdv_id + id da sessão)`, e o id vem do banco que
+estiver primário no momento do envio. Isso produzia **dois defeitos opostos**, ambos do lado
+de vocês:
+
+| Sintoma no ERP | Como acontecia |
+|---|---|
+| **Fechamento duplicado** | Caixa fechado durante uma queda do central e transmitido; a resposta se perdeu. Na volta, a sessão é replicada com id novo, o central recalcula o uuid e reenvia — o mesmo fechamento chega com outra chave, e a deduplicação não tem como casar |
+| **Fechamento sumido, sem erro** | Um PDV que já operou isolado tem sessões locais 1..13; o central aloca ids na mesma faixa. Sessão central 5 do mesmo PDV gerava o uuid **idêntico** ao da antiga sessão local 5, já enviada. O ERP respondia 200 com o fechamento original, o PDV marcava como enviado, e o novo nunca existia |
+
+Agora o uuid nasce com a sessão, é aleatório e viaja junto com a linha na replicação. É o
+mesmo tratamento que `vendas.uuid` recebeu na rodada 3, pelo mesmo motivo.
+
+⚠️ **Fechamentos já transmitidos não mudam de chave.** O backfill preencheu as sessões
+existentes com a fórmula antiga — exatamente o valor que vocês já receberam. Só sessões
+abertas a partir da Fase 8 usam uuid aleatório.
 
 ---
 

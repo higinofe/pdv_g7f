@@ -28,13 +28,19 @@ cd /var/www/pdv && bash deploy/verificar-v7.sh --sem-commit
 | 6 | MariaDB | Migração v9 no central e os **tipos exatos** (`varchar(36)`, `tinyint(1)`) |
 | 7 | ★ Replicação | uuid **idêntico** no central, `enviado_erp` preservado, idempotência da drenagem |
 | 8 | Levantamento + HTTP | `sync/levantamento.php` roda; `db_estado` 200, `vendas_rejeitadas` 401 sem login e 200 com login |
+| 7c | ★ Fechamento | O `uuid` do fechamento **não muda** na replicação, a fórmula antiga divergiria ali, e a drenagem interrompida adota a sessão pelo uuid em vez de duplicar |
 | 8b | Pausa + rejeitadas | Banner e tela fiados, `sync_status` devolvendo `pausa`/`rejeitadas`, e o reenfileiramento devolvendo a venda à fila |
 | 9 | Estado final | Banco volta ao original, modo `standalone`, overrides de teste removidos |
 | 10 | Commit | **Só se `falhas: 0`** — e só enquanto a rodada 3 não estiver no histórico (ver abaixo) |
 
-**O bloco 7 é o mais importante.** É o que prova que o uuid não muda quando uma venda feita
-em contingência é replicada para o central — o furo que a equipe do ERP identificou, e a razão
-de existir esta rodada. As linhas dele aparecem marcadas com `*` na saída.
+**Os blocos 7 e 7c são os mais importantes.** Provam que o uuid não muda quando uma venda (7) ou
+um fechamento (7c) feito em contingência é replicado para o central — o furo que a equipe do ERP
+identificou nas vendas e que a Fase 8 fechou também nos fechamentos. As linhas deles aparecem
+marcadas com `*` / `★` na saída.
+
+Se o bloco 7c avisar `ids coincidiram`, o teste não distinguiu nada: os dois bancos estavam com
+a mesma numeração de sessão. Não é falha, mas também não é prova — vale rodar de novo depois de
+mais movimento em um dos lados.
 
 ---
 

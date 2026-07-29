@@ -46,7 +46,7 @@ class Database
      * Esquecer de incrementar faz a mudança de schema não chegar aos bancos já
      * instalados. É o único ponto de manutenção manual desse mecanismo.
      */
-    private const SCHEMA_VERSAO = '10';
+    private const SCHEMA_VERSAO = '11';
     private const CHAVE_SCHEMA_VERSAO = 'schema_versao';
 
     /**
@@ -641,6 +641,32 @@ class Database
             }
         }
 
+        // v7 Fase 8: preenche o uuid das sessões que já existiam, com a fórmula
+        // ANTIGA (determinística por pdv + id da sessão) — é exatamente o valor
+        // que o ERP já recebeu nos fechamentos transmitidos, então nada que já
+        // foi enviado muda de chave. Sessões NOVAS usam uuid aleatório.
+        //
+        // O id é chave primária, então os valores gerados são distintos dentro
+        // deste banco e não brigam com o índice único. A colisão que motivou a
+        // fase é ENTRE bancos, e o backfill não a reintroduz: o que ele preenche
+        // é passado, e o passado não é mais replicado (sessão replicada tem
+        // sessao_central_id preenchido).
+        if (self::colunaExiste($pdo, 'sessoes_caixa', 'uuid')) {
+            $sessoes = $pdo->query('SELECT id, pdv_id FROM sessoes_caixa WHERE uuid IS NULL')->fetchAll();
+            if ($sessoes) {
+                $pdvPadrao = (string) Env::get('PDV_ID', '000');
+                $stmt = $pdo->prepare('UPDATE sessoes_caixa SET uuid = ? WHERE id = ? AND uuid IS NULL');
+                foreach ($sessoes as $s) {
+                    $pdvSessao = (string) ($s['pdv_id'] ?? '');
+                    if ($pdvSessao === '') $pdvSessao = $pdvPadrao;
+                    $stmt->execute([
+                        \App\Models\Caixa::uuidPorSessao((int) $s['id'], $pdvSessao),
+                        (int) $s['id'],
+                    ]);
+                }
+            }
+        }
+
         if (self::tabelaExiste($pdo, 'venda_pagamentos') && self::tabelaExiste($pdo, 'vendas')) {
             $pdo->exec(
                 "INSERT INTO venda_pagamentos (venda_id, forma, valor, ordem)
@@ -704,6 +730,14 @@ class Database
         // v7 Fase 6 — espelho da sessão de caixa na contingência.
         if (self::garantirColuna($pdo, 'sessoes_caixa', 'sessao_central_id', 'inteiro')) {
             self::garantirIndice($pdo, 'sessoes_caixa', 'idx_sessoes_central', 'sessao_central_id');
+        }
+
+        // v7 Fase 8 — uuid do FECHAMENTO persistido, pelo mesmo motivo que o das
+        // vendas: derivado do id da sessão, ele mudava na replicação (duplicata
+        // no ERP) e colidia entre faixas de id dos dois bancos (fechamento novo
+        // engolido como duplicata). Ver comentário em schema.sql.
+        if (self::garantirColuna($pdo, 'sessoes_caixa', 'uuid', 'varchar:36')) {
+            self::garantirIndice($pdo, 'sessoes_caixa', 'uniq_sessoes_uuid', 'uuid', true, 'uuid IS NOT NULL');
         }
 
         self::garantirColuna($pdo, 'sessoes_caixa', 'operador_fechamento_id', 'inteiro');

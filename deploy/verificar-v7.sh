@@ -34,18 +34,20 @@ limpar() {
     foreach (["PDV_ROLE","PDV_SERVIDOR_HOST"] as $k) App\Helpers\Env::limparOverride($k);
   ' >/dev/null 2>&1
   sqlite3 database/pdv.db "
-    DELETE FROM venda_itens      WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id='ZZTESTE');
-    DELETE FROM venda_pagamentos WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id='ZZTESTE');
-    DELETE FROM vendas           WHERE pdv_id='ZZTESTE';
+    DELETE FROM venda_itens      WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id IN ('ZZTESTE','ZZSESS','ZZFECH'));
+    DELETE FROM venda_pagamentos WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id IN ('ZZTESTE','ZZSESS','ZZFECH'));
+    DELETE FROM vendas           WHERE pdv_id IN ('ZZTESTE','ZZSESS','ZZFECH');
+    DELETE FROM sessoes_caixa    WHERE pdv_id IN ('ZZSESS','ZZFECH');
     DELETE FROM venda_itens      WHERE venda_id NOT IN (SELECT id FROM vendas);
     DELETE FROM venda_pagamentos WHERE venda_id NOT IN (SELECT id FROM vendas);
     DELETE FROM vendas_drenadas;
     DELETE FROM configuracoes WHERE chave IN ('runtime.central_offline','runtime.envio_erp_pausado');
   " 2>/dev/null
   mysql -u root pdv -e "
-    DELETE FROM venda_itens      WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id='ZZTESTE');
-    DELETE FROM venda_pagamentos WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id='ZZTESTE');
-    DELETE FROM vendas           WHERE pdv_id='ZZTESTE';
+    DELETE FROM venda_itens      WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id IN ('ZZTESTE','ZZSESS','ZZFECH'));
+    DELETE FROM venda_pagamentos WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id IN ('ZZTESTE','ZZSESS','ZZFECH'));
+    DELETE FROM vendas           WHERE pdv_id IN ('ZZTESTE','ZZSESS','ZZFECH');
+    DELETE FROM sessoes_caixa    WHERE pdv_id IN ('ZZSESS','ZZFECH');
   " >/dev/null 2>&1
   rm -rf "$SCR"
 }
@@ -59,7 +61,7 @@ echo "════════════════════════�
 titulo "1. Sintaxe PHP"
 ARQS="app/Helpers/PausaEnvio.php app/Helpers/Database.php app/Models/Venda.php
       app/Models/Caixa.php app/Services/ErpClient.php app/Services/CupomService.php
-      app/Services/VendaSync.php app/Services/OutboxSync.php
+      app/Services/VendaSync.php app/Services/OutboxSync.php app/Services/FechamentoSync.php
       public/api/config_salvar.php public/api/vendas_rejeitadas.php
       public/api/sync_status.php public/index.php
       sync/levantamento.php sync/sync.php"
@@ -87,7 +89,7 @@ echo "  estado antes: vendas=$ANTES_VENDAS itens=$ANTES_ITENS pagtos=$ANTES_PAGT
 titulo "3. Migração v9 (SQLite local)"
 MODO=$(php -r 'ob_start(); require "/var/www/pdv/app/bootstrap.php"; ob_end_clean(); echo App\Helpers\Database::modo();' 2>&1 | tail -1)
 eq "modo" "standalone" "$MODO"
-eq "schema_versao" "10" "$(q "SELECT valor FROM configuracoes WHERE chave='schema_versao'")"
+eq "schema_versao" "11" "$(q "SELECT valor FROM configuracoes WHERE chave='schema_versao'")"
 # `case` sobre o resultado, não `| grep -q`: sob `set -o pipefail` um grep -q que
 # casa cedo mata o produtor com SIGPIPE e o pipeline devolve 141. Aqui a saída é
 # pequena e sempre cabe no buffer do pipe, então passava — mas é a mesma
@@ -102,6 +104,14 @@ done
 if [ -n "$(q "SELECT name FROM sqlite_master WHERE type='index' AND name='uniq_vendas_uuid'")" ]; then
   ok "índice único uniq_vendas_uuid"
 else falha "índice uniq_vendas_uuid ausente"; fi
+# Fase 8 — uuid do fechamento.
+case "$(q "PRAGMA table_info(sessoes_caixa);")" in
+  *"|uuid|"*) ok "coluna sessoes_caixa.uuid" ;;
+  *)          falha "coluna sessoes_caixa.uuid ausente" ;;
+esac
+if [ -n "$(q "SELECT name FROM sqlite_master WHERE type='index' AND name='uniq_sessoes_uuid'")" ]; then
+  ok "índice único uniq_sessoes_uuid"
+else falha "índice uniq_sessoes_uuid ausente"; fi
 
 # ── 4. backfill e integridade ────────────────────────────────────────────────
 titulo "4. Backfill e integridade"
@@ -112,6 +122,19 @@ eq "vendas com uuid"          "$ANTES_VENDAS" "$(q "SELECT COUNT(*) FROM vendas 
 eq "uuids distintos"          "$ANTES_VENDAS" "$(q "SELECT COUNT(DISTINCT uuid) FROM vendas WHERE uuid IS NOT NULL")"
 eq "enviado_erp=1 (finalizadas)" "$(q "SELECT COUNT(*) FROM vendas WHERE status IN ('finalizada','cupom_transmitido')")" "$(q "SELECT COUNT(*) FROM vendas WHERE enviado_erp=1")"
 eq "itens órfãos"             "0" "$(q "SELECT COUNT(*) FROM venda_itens WHERE venda_id NOT IN (SELECT id FROM vendas)")"
+# Fase 8: toda sessão com uuid, todos distintos, e — o que mais importa — iguais
+# à fórmula legada, porque é o valor que o ERP já recebeu nos fechamentos
+# transmitidos. Um backfill aleatório trocaria a chave de fechamento já aceito.
+ANTES_SESSOES=$(q "SELECT COUNT(*) FROM sessoes_caixa")
+eq "sessões com uuid"      "$ANTES_SESSOES" "$(q "SELECT COUNT(*) FROM sessoes_caixa WHERE uuid IS NOT NULL")"
+eq "uuids de sessão distintos" "$ANTES_SESSOES" "$(q "SELECT COUNT(DISTINCT uuid) FROM sessoes_caixa WHERE uuid IS NOT NULL")"
+eq "backfill casa com a fórmula legada" "0" "$(php -r '
+  ob_start(); require "/var/www/pdv/app/bootstrap.php"; ob_end_clean();
+  $n = 0;
+  foreach (App\Helpers\Database::pdoLocal()->query("SELECT id,pdv_id,uuid FROM sessoes_caixa") as $s) {
+      if (App\Models\Caixa::uuidPorSessao((int)$s["id"], (string)$s["pdv_id"]) !== $s["uuid"]) $n++;
+  }
+  echo $n;' 2>&1 | tail -1)"
 echo "  amostra de uuid: $(q "SELECT uuid FROM vendas ORDER BY id LIMIT 1")"
 
 # ── 5. classificação, pausa, uuid ────────────────────────────────────────────
@@ -194,6 +217,11 @@ foreach ($pdo->query("SHOW COLUMNS FROM vendas WHERE Field IN ('uuid','enviado_e
   printf("col %s=%s\n", $c['Field'], $c['Type']);
 $idx = $pdo->query("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='vendas' AND index_name='uniq_vendas_uuid'")->fetchColumn();
 echo "idx_uuid=", $idx, "\n";
+// Fase 8: mesmo tratamento para o uuid do fechamento.
+foreach ($pdo->query("SHOW COLUMNS FROM sessoes_caixa WHERE Field='uuid'") as $c)
+  printf("sess %s=%s\n", $c['Field'], $c['Type']);
+$idxs = $pdo->query("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='sessoes_caixa' AND index_name='uniq_sessoes_uuid'")->fetchColumn();
+echo "idx_sess_uuid=", $idxs, "\n";
 PHP
   SAIDA=$(SENHA="$SENHA" php "$SCR/mysql.php" 2>&1); RC=$?
   if [ "$RC" = "2" ]; then
@@ -201,11 +229,13 @@ PHP
   elif [ "$RC" != "0" ]; then
     falha "migração MySQL: $SAIDA"
   else
-    eq "schema_versao (MySQL)" "10" "$(echo "$SAIDA" | sed -n 's/^versao=//p')"
+    eq "schema_versao (MySQL)" "11" "$(echo "$SAIDA" | sed -n 's/^versao=//p')"
     eq "vendas.uuid"            "varchar(36)" "$(echo "$SAIDA" | sed -n 's/^col uuid=//p')"
     eq "vendas.enviado_erp"     "tinyint(1)"  "$(echo "$SAIDA" | sed -n 's/^col enviado_erp=//p')"
     eq "vendas.enviado_central" "tinyint(1)"  "$(echo "$SAIDA" | sed -n 's/^col enviado_central=//p')"
     eq "índice único uuid"      "1"           "$(echo "$SAIDA" | sed -n 's/^idx_uuid=//p')"
+    eq "sessoes_caixa.uuid"     "varchar(36)" "$(echo "$SAIDA" | sed -n 's/^sess uuid=//p')"
+    eq "índice único uuid da sessão" "1"      "$(echo "$SAIDA" | sed -n 's/^idx_sess_uuid=//p')"
     MYSQL_OK=1
   fi
 fi
@@ -335,6 +365,110 @@ PHP
      "$(mysql -u root pdv -N -e "SELECT FORMAT(COALESCE(SUM(v.valor_total),0),2) FROM vendas v WHERE v.sessao_id=$ID_CENTRAL;" 2>/dev/null)"
 
   limpa_sess
+  php "$SCR/cfg.php" PDV_ROLE= PDV_SERVIDOR_HOST= >/dev/null 2>&1
+fi
+
+# ── 7c. uuid do FECHAMENTO imutável na replicação (Fase 8) ───────────────────
+# Gêmeo do bloco 7, para o outro objeto do contrato. O uuid do fechamento era
+# derivado de (pdv_id + id da sessão), e o id vem do banco primário: o MESMO
+# fechamento saía com uuid diferente depois da replicação (duplicata no ERP) e
+# fechamentos DIFERENTES colidiam quando as faixas de id dos dois bancos se
+# cruzavam (fechamento novo engolido como duplicata).
+titulo "7c. uuid do fechamento imutável na replicação (Fase 8)"
+if [ "${MYSQL_OK:-0}" != "1" ]; then
+  aviso "MariaDB indisponível — TESTE DE FECHAMENTO PULADO (Fase 8 não validada)"
+else
+  cat > "$SCR/f.php" <<'PHP'
+<?php
+ob_start(); require '/var/www/pdv/app/bootstrap.php'; ob_end_clean();
+use App\Models\Caixa; use App\Models\Venda; use App\Helpers\Database as D;
+$a = $argv[1]; $pdv = 'ZZFECH';
+switch ($a) {
+  case 'abrir':  try { echo Caixa::abrir($pdv,1,50.0,'reg f8'), "\n"; } catch (Throwable $e) { echo "0\n"; } break;
+  case 'vender': echo Venda::criar(
+                   ['operador_id'=>1,'pdv_id'=>$pdv,'pdv_nome'=>'zz','sessao_id'=>(int)$argv[2],
+                    'pagamentos'=>[['forma'=>'dinheiro','valor'=>17.00]],'valor_total'=>17.00],
+                   [['produto_codigo'=>'ZZ','descricao'=>'I','quantidade'=>1,'preco_unitario'=>17.00,'subtotal'=>17.00]]
+                 ), "\n"; break;
+  case 'fechar': Caixa::fechar((int)$argv[2], 67.0, 'reg f8', 1); echo "ok\n"; break;
+  # uuid pela conexão PRIMÁRIA (local na queda, central depois) — é o ponto todo
+  case 'snap':   echo Caixa::snapshotFechamento((int)$argv[2])['uuid'], "\n"; break;
+  case 'legado': echo Caixa::uuidPorSessao((int)$argv[2], $pdv), "\n"; break;
+  case 'drenar': echo App\Services\OutboxSync::drenar()['drenadas'], "\n"; break;
+}
+PHP
+  limpa_fech() {
+    sqlite3 database/pdv.db "PRAGMA foreign_keys=ON;
+      DELETE FROM venda_itens      WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id='ZZFECH');
+      DELETE FROM venda_pagamentos WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id='ZZFECH');
+      DELETE FROM vendas_drenadas  WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id='ZZFECH');
+      DELETE FROM vendas WHERE pdv_id='ZZFECH'; DELETE FROM sessoes_caixa WHERE pdv_id='ZZFECH';" 2>/dev/null
+    mysql -u root pdv -e "
+      DELETE FROM venda_itens      WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id='ZZFECH');
+      DELETE FROM venda_pagamentos WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id='ZZFECH');
+      DELETE FROM vendas WHERE pdv_id='ZZFECH'; DELETE FROM sessoes_caixa WHERE pdv_id='ZZFECH';" >/dev/null 2>&1
+  }
+  limpa_fech
+
+  # Central fora do ar: caixa aberto e FECHADO inteiramente no terminal — não há
+  # espelho, então é a sessão local pura (o caso do fallback A da Fase 6).
+  php "$SCR/cfg.php" PDV_ROLE=cliente PDV_SERVIDOR_HOST=10.255.255.1 >/dev/null 2>&1
+  ID_LOCAL=$(php "$SCR/f.php" abrir 2>/dev/null | tail -1)
+  VENDA_F=$(php "$SCR/f.php" vender "$ID_LOCAL" 2>/dev/null | tail -1)
+  php "$SCR/f.php" fechar "$ID_LOCAL" >/dev/null 2>&1
+  UUID_LOCAL=$(q "SELECT uuid FROM sessoes_caixa WHERE id=$ID_LOCAL")
+  SNAP_ANTES=$(php "$SCR/f.php" snap "$ID_LOCAL" 2>/dev/null | tail -1)
+
+  if [ -n "$UUID_LOCAL" ]; then ok "sessão local nasce com uuid ($UUID_LOCAL)"; else falha "sessão local sem uuid"; fi
+  eq "snapshot usa o uuid da coluna" "$UUID_LOCAL" "$SNAP_ANTES"
+
+  # Central volta e a sessão é replicada com id NOVO.
+  php "$SCR/cfg.php" PDV_SERVIDOR_HOST=127.0.0.1 >/dev/null 2>&1
+  sqlite3 database/pdv.db "DELETE FROM configuracoes WHERE chave='runtime.central_offline';" 2>/dev/null
+  php "$SCR/f.php" drenar >/dev/null 2>&1
+  ID_CENTRAL_F=$(mysql -u root pdv -N -e "SELECT id FROM sessoes_caixa WHERE pdv_id='ZZFECH' LIMIT 1;" 2>/dev/null)
+
+  if [ "$ID_CENTRAL_F" = "$ID_LOCAL" ]; then
+    aviso "ids coincidiram ($ID_LOCAL) — o teste não distingue; rode com os bancos dessincronizados"
+  else
+    ok "id mudou na replicação: local $ID_LOCAL -> central $ID_CENTRAL_F"
+  fi
+  eq "★ uuid IDÊNTICO no central" "$UUID_LOCAL" \
+     "$(mysql -u root pdv -N -e "SELECT uuid FROM sessoes_caixa WHERE id=$ID_CENTRAL_F;" 2>/dev/null)"
+  eq "★ snapshot do central devolve o MESMO uuid" "$UUID_LOCAL" \
+     "$(php "$SCR/f.php" snap "$ID_CENTRAL_F" 2>/dev/null | tail -1)"
+
+  # A prova da regressão: a fórmula antiga, aplicada ao id do central, dá outro
+  # valor. Era esse valor que o ERP recebia como "outro fechamento".
+  LEGADO_CENTRAL=$(php "$SCR/f.php" legado "$ID_CENTRAL_F" 2>/dev/null | tail -1)
+  if [ "$LEGADO_CENTRAL" != "$UUID_LOCAL" ]; then
+    ok "★ a fórmula antiga divergiria aqui ($LEGADO_CENTRAL) — é o bug que a coluna fecha"
+  else
+    aviso "fórmula antiga coincidiu — teste inconclusivo (ids iguais nos dois bancos)"
+  fi
+
+  # Auto-cura: reconstrói o estado de uma drenagem que inseriu a sessão no
+  # central e morreu ANTES de gravar o vínculo local. Não basta limpar o
+  # vínculo: a venda precisa voltar a parecer não drenada, senão a drenagem não
+  # tem o que fazer e resolverSessaoNoCentral nem é chamada — o teste passaria
+  # sem exercitar nada (foi o que aconteceu na primeira versão deste bloco).
+  sqlite3 database/pdv.db "
+    UPDATE sessoes_caixa SET sessao_central_id=NULL WHERE id=$ID_LOCAL;
+    UPDATE vendas SET enviado_central=0 WHERE id=$VENDA_F;
+    DELETE FROM vendas_drenadas WHERE venda_local_id=$VENDA_F;" 2>/dev/null
+  mysql -u root pdv -e "
+    DELETE FROM venda_itens      WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id='ZZFECH');
+    DELETE FROM venda_pagamentos WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id='ZZFECH');
+    DELETE FROM vendas           WHERE pdv_id='ZZFECH';" >/dev/null 2>&1
+
+  eq "drenagem retomada" "1" "$(php "$SCR/f.php" drenar 2>/dev/null | tail -1)"
+  eq "★ sessão adotada pelo uuid, sem duplicar" "1" \
+     "$(mysql -u root pdv -N -e "SELECT COUNT(*) FROM sessoes_caixa WHERE pdv_id='ZZFECH';" 2>/dev/null)"
+  eq "vínculo local restaurado" "$ID_CENTRAL_F" "$(q "SELECT sessao_central_id FROM sessoes_caixa WHERE id=$ID_LOCAL")"
+  eq "venda religada à sessão do central" "$ID_CENTRAL_F" \
+     "$(mysql -u root pdv -N -e "SELECT COALESCE(sessao_id,'NULL') FROM vendas WHERE pdv_id='ZZFECH' LIMIT 1;" 2>/dev/null)"
+
+  limpa_fech
   php "$SCR/cfg.php" PDV_ROLE= PDV_SERVIDOR_HOST= >/dev/null 2>&1
 fi
 
@@ -476,7 +610,7 @@ git rm -q --ignore-unmatch docs/CONTRATO-ERP-v7.md docs/RESPOSTA-ERP-v7.md docs/
 git add -u docs/ 2>/dev/null
 git add app/Helpers/PausaEnvio.php app/Helpers/Database.php app/Models/Venda.php \
         app/Models/Caixa.php app/Services/ErpClient.php app/Services/CupomService.php \
-        app/Services/VendaSync.php app/Services/OutboxSync.php \
+        app/Services/VendaSync.php app/Services/OutboxSync.php app/Services/FechamentoSync.php \
         public/api/config_salvar.php public/api/vendas_rejeitadas.php \
         sync/levantamento.php database/schema.sql database/schema.mysql.sql \
         docs/INTEGRACAO-ERP.md docs/ARQUITETURA-PDV.md docs/INSTALACAO-REDE.md \

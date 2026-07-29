@@ -128,9 +128,12 @@ class Caixa
         // pdv_nome (nome ERP) fica na sessão para o fechamento poder ser
         // repassado ao ERP atribuído ao terminal que operou o caixa, e não ao
         // central que fez o envio.
+        // O uuid do fechamento nasce AQUI, junto com a sessão, e não na hora de
+        // enviar: é o que o torna imutável quando a sessão é replicada pro
+        // central com id novo. Ver uuidPorSessao() para o que isso corrigiu.
         $stmt = Database::pdo()->prepare(
-            'INSERT INTO sessoes_caixa (pdv_id, pdv_nome, operador_id, valor_abertura, observacao)
-             VALUES (?, ?, ?, ?, ?)'
+            'INSERT INTO sessoes_caixa (pdv_id, pdv_nome, operador_id, valor_abertura, observacao, uuid)
+             VALUES (?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $pdvId,
@@ -138,6 +141,9 @@ class Caixa
             $operadorId,
             $valorAbertura,
             $observacao,
+            // Mesmo gerador do uuid das vendas, de propósito: as duas chaves de
+            // idempotência do contrato saem do mesmo lugar e não divergem.
+            Venda::gerarUuid(),
         ]);
         return (int) Database::pdo()->lastInsertId();
     }
@@ -337,7 +343,12 @@ class Caixa
         }
 
         return [
-            'uuid'              => self::uuidPorSessao($sessaoId, (string) $sessao['pdv_id']),
+            // Vem da COLUNA, gravada na abertura da sessão. O fallback cobre
+            // sessões anteriores ao backfill e devolve a MESMA fórmula legada
+            // que já foi enviada ao ERP naqueles fechamentos.
+            'uuid'              => ((string) ($sessao['uuid'] ?? '')) !== ''
+                ? (string) $sessao['uuid']
+                : self::uuidPorSessao($sessaoId, (string) $sessao['pdv_id']),
             'pdv_id'            => $sessao['pdv_id'],
             // Nome ERP da SESSÃO, não do PDV que está enviando: quando o
             // central repassa o fechamento de um terminal, o Env local seria o
@@ -375,7 +386,24 @@ class Caixa
         ];
     }
 
-    /** UUID v4 estável por sessão (idempotência no ERP). */
+    /**
+     * Fórmula ANTIGA do uuid do fechamento (determinística por pdv + id da
+     * sessão). Mantida só para o BACKFILL e para o fallback de sessões
+     * anteriores a ele: o valor gerado aqui é o mesmo que o ERP já recebeu nos
+     * fechamentos daquelas sessões, então nada que já foi transmitido troca de
+     * chave.
+     *
+     * NÃO usar para sessões novas — elas recebem uuid aleatório em abrir().
+     * O determinismo aqui era o defeito, não a virtude: o id vem do banco que
+     * estiver primário, então
+     *
+     *   - o MESMO fechamento saía com uuid diferente depois de a sessão ser
+     *     replicada pro central (que atribui id novo) → duplicata no ERP,
+     *     exatamente no caso em que a idempotência precisava funcionar;
+     *   - fechamentos DIFERENTES colidiam quando um id local coincidia com um
+     *     id central do mesmo PDV (medido: local 1..13, central 1..1) → o ERP
+     *     respondia 200 com o fechamento antigo e o novo desaparecia sem erro.
+     */
     public static function uuidPorSessao(int $sessaoId, string $pdvId): string
     {
         $bytes = hash('sha256', "pdv-{$pdvId}-fechamento-{$sessaoId}", true);
