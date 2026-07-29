@@ -21,6 +21,7 @@ if (PHP_SAPI !== 'cli') {
 
 require __DIR__ . '/../app/bootstrap.php';
 
+use App\Helpers\Database;
 use App\Services\OperadorSync;
 use App\Services\VendaSync;
 
@@ -30,6 +31,27 @@ function log_console(string $msg): void
 }
 
 log_console('--- Sync iniciado ---');
+
+// Regra v7: só o PDV CENTRAL conversa com a API do ERP.
+//
+// O cron continua instalado em todos os PDVs de propósito — o papel muda em
+// runtime pela UI (Ctrl+,), então decidir isso na instalação faria um PDV
+// promovido a central ficar sem sincronizar até reinstalar. A decisão é aqui.
+//
+//   standalone       → é o próprio central: sincroniza.
+//   servidor         → é o central: sincroniza (inclui as vendas que os
+//                      terminais gravaram no banco compartilhado, porque
+//                      Venda::pendentes() lê da conexão primária).
+//   cliente_online   → o central cuida do envio: sai sem fazer nada.
+//   cliente_offline  → contingência: o terminal envia por conta própria,
+//                      senão a venda ficaria retida durante toda a queda.
+$modo = Database::modo();
+if ($modo === Database::MODO_CLIENTE_ONLINE) {
+    log_console("Modo {$modo}: envio ao ERP é responsabilidade do PDV central. Nada a fazer.");
+    log_console('--- Sync encerrado ---');
+    exit(0);
+}
+log_console("Modo {$modo}: este PDV é responsável pelo envio ao ERP.");
 
 // 1) Vendas pendentes (caminho crítico — define o exit code do script)
 $resultado = VendaSync::executar();

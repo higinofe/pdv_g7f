@@ -47,7 +47,9 @@ class FechamentoSync
 
         $endpoint = (string) Env::get('ENDPOINT_FECHAMENTOS', '/fechamentos');
         $erp = new ErpClient();
-        $resp = $erp->post($endpoint, $payload);
+        // Fechamento de terminal reenviado pelo central precisa chegar ao ERP
+        // com o ?pdv= da origem (o uuid já é derivado do pdv_id da sessão).
+        $resp = $erp->post($endpoint, $payload, ErpClient::queryOrigem($payload['pdv_id'] ?? null));
 
         if ($resp['erro']) {
             Caixa::registrarFalhaEnvio($sessaoId, $resp['erro']);

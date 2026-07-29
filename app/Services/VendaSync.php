@@ -53,7 +53,7 @@ class VendaSync
             if (!$detalhe) continue;
 
             $payload = self::montarPayload($detalhe, $vendaId);
-            $resp = $erp->post($endpoint, $payload);
+            $resp = $erp->post($endpoint, $payload, ErpClient::queryOrigem($detalhe['pdv_id'] ?? null));
 
             if ($resp['erro']) {
                 $falhas++;
@@ -114,7 +114,11 @@ class VendaSync
 
         $endpoint = (string) Env::get('ENDPOINT_VENDAS', '/venda');
         $erp = new ErpClient();
-        $resp = $erp->post($endpoint, self::montarPayload($detalhe, $vendaId));
+        $resp = $erp->post(
+            $endpoint,
+            self::montarPayload($detalhe, $vendaId),
+            ErpClient::queryOrigem($detalhe['pdv_id'] ?? null)
+        );
 
         if ($resp['erro']) {
             return ['sucesso' => false, 'erro' => $resp['erro']];
@@ -185,7 +189,7 @@ class VendaSync
         }
 
         // UUID guardado em observacoes para deduplicação caso o ERP receba a mesma venda.
-        $obs = '[uuid:' . self::uuidPorVenda($vendaId) . ']' . $detalhePag;
+        $obs = '[uuid:' . self::uuidPorVenda($vendaId, $detalhe['pdv_id'] ?? null) . ']' . $detalhePag;
 
         return [
             'tipo'            => 'balcao',
@@ -199,10 +203,20 @@ class VendaSync
         ];
     }
 
-    /** UUID v4 estável por venda local (determinístico via id+pdv para idempotência). */
-    private static function uuidPorVenda(int $vendaId): string
+    /**
+     * UUID v4 estável por venda (determinístico via pdv+id para idempotência).
+     *
+     * IMPORTANTE: o `pdv` tem que ser o do PDV que VENDEU (vendas.pdv_id), não
+     * o do PDV que está enviando. Quando o central reenvia a venda de um
+     * terminal, derivar do PDV_ID local geraria um UUID diferente do que o
+     * terminal usaria em contingência — e a mesma venda entraria duas vezes
+     * no ERP. Só cai no Env quando a venda é antiga e não tem pdv_id gravado.
+     */
+    private static function uuidPorVenda(int $vendaId, ?string $pdvVenda = null): string
     {
-        $pdv = (string) Env::get('PDV_ID', '000');
+        $pdv = ($pdvVenda !== null && $pdvVenda !== '')
+            ? $pdvVenda
+            : (string) Env::get('PDV_ID', '000');
         $bytes = hash('sha256', "pdv-{$pdv}-venda-{$vendaId}", true);
         $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40); // versão 4
         $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80); // variante

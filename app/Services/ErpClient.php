@@ -32,9 +32,34 @@ class ErpClient
         return $this->executar('GET', $this->montarUrl($endpoint, $query));
     }
 
-    public function post(string $endpoint, array $body = []): array
+    /**
+     * $query permite forçar params na URL — em especial `pdv`, usado quando o
+     * PDV central reenvia ao ERP uma venda originada em outro PDV (regra: só o
+     * central fala com a API). Sem isso a venda seria atribuída ao central.
+     */
+    public function post(string $endpoint, array $body = [], array $query = []): array
     {
-        return $this->executar('POST', $this->montarUrl($endpoint), $body);
+        return $this->executar('POST', $this->montarUrl($endpoint, $query), $body);
+    }
+
+    /**
+     * Monta o `$query` do POST quando o dado enviado se originou em OUTRO PDV.
+     *
+     * Regra v7: só o PDV central fala com a API, logo ele reenvia vendas e
+     * fechamentos de terminais. O ERP identifica a origem pelo `?pdv=`, que por
+     * padrão é o PDV_NOME local — o que atribuiria o dado do terminal ao
+     * central. Quando a origem é outro PDV, forçamos o `pdv` dela.
+     *
+     * Origem local (ou desconhecida): devolve [] e segue valendo o PDV_NOME,
+     * ou seja, nenhuma mudança de comportamento em standalone.
+     */
+    public static function queryOrigem(?string $pdvOrigem): array
+    {
+        $pdvOrigem = (string) ($pdvOrigem ?? '');
+        if ($pdvOrigem === '' || $pdvOrigem === (string) Env::get('PDV_ID', '')) {
+            return [];
+        }
+        return ['pdv' => $pdvOrigem];
     }
 
     /**
