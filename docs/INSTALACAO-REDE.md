@@ -89,11 +89,16 @@ sudo bash deploy/install.sh
 centrais significam dois bancos divergentes e vendas duplicadas no ERP:
 
 ```bash
-# troque pelo IP do central
-nc -z -w2 192.168.0.10 3306 && echo "central encontrado" || echo "NAO alcançado"
+bash deploy/procurar-central.sh
 ```
 
-Se não alcançar: problema de rede/firewall — **resolva antes**, não instale como servidor.
+Varre o `/24` na porta 3306 e diz o que encontrou. Saída esperada num terminal: **encontra o
+IP do central**. Se não encontrar nada, é problema de rede/firewall — **resolva antes**, não
+instale como servidor.
+
+> O PDV também tem uma proteção em runtime: se este PDV já é terminal de outro central,
+> mudá-lo para `servidor` é **bloqueado** com HTTP 409. Só passa reenviando com
+> `"confirmar_troca_central": true`, que é o caminho legítimo quando o central morreu de vez.
 
 ### 2.2 Configurar
 
@@ -183,25 +188,49 @@ clique demorar segundos, algo está errado na configuração de timeout.
 | Venda rejeitada pelo ERP | Corrigir a causa (geralmente cadastro no ERP) e reenviar pela tela de rejeitadas |
 | Trocar o IP do central | Atualizar em **todos** os terminais. Eles reconectam na hora, sem esperar |
 | Levantar vendas retidas | `php /var/www/pdv/sync/levantamento.php` em cada PDV |
+| Terminal novo não conecta (`Access denied`) | O IP está fora do `/24` detectado: `sudo bash deploy/permitir-terminal.sh <ip>` no central |
+| **Central morreu e precisa promover um terminal** | Configure `PDV_ROLE=servidor` no terminal escolhido. Vai vir 409 pedindo `confirmar_troca_central` — é proteção contra fazer isso por engano. Depois **reaponte os outros terminais** para o novo IP |
 
 ---
 
-## 6. Segurança — pendências conhecidas
+## 6. Segurança
 
-O instalador atual libera o banco de forma **mais ampla que o necessário**. Antes de escalar
-para várias lojas, vale endurecer:
+### O que o instalador já aplica
 
-| | Situação atual | Recomendado |
+| | Como está |
+|---|---|
+| **Privilégios** | Terminal recebe só `SELECT, INSERT, UPDATE, DELETE`. **DDL é exclusivo do central**, via `localhost`/`127.0.0.1` |
+| **Escopo de rede** | GRANT apenas para o **`/24` real** desta máquina, detectado na instalação — não mais para as três faixas privadas inteiras |
+| **Reinstalação** | Remove os GRANT amplos da versão anterior. Sem isso, atualizar não reduziria privilégio nenhum |
+| **Firewall** | Se o `ufw` existir, cria regra liberando a 3306 **só para o `/24`** e negando o resto |
+| **Escalada** | Terminal não consegue `GRANT`, `CREATE`, `ALTER` nem `DROP` — verificado em teste |
+
+Sobrescrever a faixa detectada, se a loja usar mais de uma:
+
+```bash
+PDV_LAN='192.168.5.%' sudo bash deploy/install.sh
+```
+
+Liberar um terminal específico depois da instalação:
+
+```bash
+sudo bash deploy/permitir-terminal.sh 192.168.0.42     # um IP
+sudo bash deploy/permitir-terminal.sh '192.168.5.%'    # uma faixa
+sudo bash deploy/permitir-terminal.sh --listar
+sudo bash deploy/permitir-terminal.sh --revogar 192.168.0.42
+```
+
+### ⚠️ O que ainda falta
+
+| | Pendência | Impacto |
 |---|---|---|
-| Privilégios | `GRANT ALL` para os terminais | Terminal só precisa de `SELECT, INSERT, UPDATE, DELETE` (DDL é do central) |
-| Usuários | senha única para toda faixa privada | Um usuário por PDV |
-| Escopo de rede | GRANT para `192.168.%`, `10.%`, `172.16-31.%` | Restringir ao /24 real da loja |
-| Firewall | `ufw` inativo | Liberar 3306 só na interface da LAN |
-| Transporte | MySQL sem TLS | TLS no MariaDB — o tráfego inclui hash de senha de operador |
+| **`ufw` inativo** | O instalador **cria** a regra mas **não ativa** o firewall — ligar ufw numa instalação remota é boa forma de perder acesso | Enquanto inativo, a 3306 segue exposta a toda a rede. Ative com `sudo ufw enable` |
+| **Sem TLS** | Tráfego MariaDB em claro na LAN, e ele inclui hash de senha de operador | Requer gerar certificado, `REQUIRE SSL` no usuário e opções SSL no PDO |
+| **Senha compartilhada** | Um usuário `pdv` para todos os terminais, mesma senha | Um usuário por PDV daria rastreabilidade e revogação individual. Hoje revogar um terminal implica trocar a senha de todos |
 
-**Risco concreto hoje:** com `bind-address=0.0.0.0`, GRANT amplo e firewall inativo, qualquer
-dispositivo na rede que tenha a senha alcança o banco. Se a loja tiver wifi de visitantes na
-**mesma** rede plana, isso é exposição real. Segmente a rede ou aplique as restrições acima.
+**Risco residual:** um dispositivo **dentro do `/24` da loja** que tenha a senha alcança o
+banco com permissão de leitura e escrita de dados. Se houver wifi de visitantes na **mesma**
+rede plana, segmente a rede — é a mitigação que vale mais que qualquer ajuste de GRANT.
 
 ---
 
@@ -215,5 +244,16 @@ dispositivo na rede que tenha a senha alcança o banco. Se a loja tiver wifi de 
 | Timeout de conexão ao central | 2 s (curto de propósito) |
 | Pausa da contingência | 30 s por alvo |
 | Teto de reenvio ao ERP | 20 tentativas |
+| Privilégio do terminal no banco | `SELECT, INSERT, UPDATE, DELETE` (sem DDL) |
 | Detalhes do contrato com o ERP | `INTEGRACAO-ERP.md` |
 | Arquitetura interna | `ARQUITETURA-PDV.md` |
+
+### Scripts
+
+| | |
+|---|---|
+| `deploy/install.sh` | Instalação. Aceita `PDV_LAN='x.y.z.%'` para sobrescrever a faixa detectada |
+| `deploy/procurar-central.sh` | Varre a rede procurando um central já instalado |
+| `deploy/permitir-terminal.sh` | Libera/revoga/lista acesso de terminais no central |
+| `deploy/verificar-v7.sh` | Validação da release (ver `VERIFICAR-v7.md`) |
+| `sync/levantamento.php` | Inventário de vendas retidas |

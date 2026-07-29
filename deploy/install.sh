@@ -96,36 +96,67 @@ if [[ -z "$DB_PASS" ]]; then
     DB_PASS="$(pwgen -s 32 1)"
 fi
 
+# ─── Escopo de rede ─────────────────────────────────────────────────────────
+# Antes o GRANT cobria 192.168.%, 10.% e 172.16-31.% — as três faixas privadas
+# inteiras. Agora restringe ao /24 REAL desta máquina: numa loja com wifi de
+# visitantes na mesma rede plana, a diferença é entre "só os caixas alcançam o
+# banco" e "qualquer dispositivo com a senha alcança".
+#
+# Override na instalação, se a detecção errar ou a loja usar mais de uma faixa:
+#     PDV_LAN='192.168.0.%' bash install.sh
+IP_LAN="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)"
+[[ -z "$IP_LAN" ]] && IP_LAN="$(hostname -I 2>/dev/null | awk '{print $1}')"
+LAN_HOST="${PDV_LAN:-$(echo "${IP_LAN:-}" | awk -F. 'NF==4 {print $1"."$2"."$3".%"}')}"
+
+if [[ -z "$LAN_HOST" ]]; then
+    echo "  !! não consegui detectar a faixa da LAN."
+    echo "     O banco ficará acessível SÓ localmente (papel 'servidor' não vai"
+    echo "     aceitar terminais). Para liberar depois:"
+    echo "       bash deploy/permitir-terminal.sh <ip-ou-faixa>"
+fi
+
+# ─── Privilégio mínimo ──────────────────────────────────────────────────────
+# Dois níveis para o MESMO usuário, separados por host de origem:
+#
+#   pdv@localhost / pdv@127.0.0.1  → ALL. É por aqui que o PDV central conecta
+#                                    (config força 127.0.0.1 em role=servidor),
+#                                    e ele precisa de DDL para aplicar schema.
+#   pdv@<lan>                      → só SELECT/INSERT/UPDATE/DELETE. Terminal
+#                                    não aplica schema: DDL é do central.
+#
+# DROP + CREATE em vez de REVOKE porque é a única forma idempotente de garantir
+# o conjunto final de privilégios — numa REINSTALAÇÃO sobre a versão antiga, o
+# usuário de rede tem ALL e precisa PERDER isso.
 mysql --batch <<SQL
 CREATE DATABASE IF NOT EXISTS \`$DB_NAME\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER IF NOT EXISTS '$DB_USER'@'localhost'      IDENTIFIED BY '$DB_PASS';
-CREATE USER IF NOT EXISTS '$DB_USER'@'127.0.0.1'      IDENTIFIED BY '$DB_PASS';
-CREATE USER IF NOT EXISTS '$DB_USER'@'192.168.%'      IDENTIFIED BY '$DB_PASS';
-CREATE USER IF NOT EXISTS '$DB_USER'@'10.%'           IDENTIFIED BY '$DB_PASS';
-CREATE USER IF NOT EXISTS '$DB_USER'@'172.16.%'       IDENTIFIED BY '$DB_PASS';
-CREATE USER IF NOT EXISTS '$DB_USER'@'172.17.%'       IDENTIFIED BY '$DB_PASS';
-CREATE USER IF NOT EXISTS '$DB_USER'@'172.18.%'       IDENTIFIED BY '$DB_PASS';
-CREATE USER IF NOT EXISTS '$DB_USER'@'172.19.%'       IDENTIFIED BY '$DB_PASS';
-CREATE USER IF NOT EXISTS '$DB_USER'@'172.2_.%'       IDENTIFIED BY '$DB_PASS';
-CREATE USER IF NOT EXISTS '$DB_USER'@'172.30.%'       IDENTIFIED BY '$DB_PASS';
-CREATE USER IF NOT EXISTS '$DB_USER'@'172.31.%'       IDENTIFIED BY '$DB_PASS';
-ALTER USER '$DB_USER'@'localhost' IDENTIFIED BY '$DB_PASS';
-ALTER USER '$DB_USER'@'127.0.0.1' IDENTIFIED BY '$DB_PASS';
-ALTER USER '$DB_USER'@'192.168.%' IDENTIFIED BY '$DB_PASS';
-ALTER USER '$DB_USER'@'10.%'      IDENTIFIED BY '$DB_PASS';
+
+DROP USER IF EXISTS '$DB_USER'@'localhost';
+DROP USER IF EXISTS '$DB_USER'@'127.0.0.1';
+CREATE USER '$DB_USER'@'localhost' IDENTIFIED BY '$DB_PASS';
+CREATE USER '$DB_USER'@'127.0.0.1' IDENTIFIED BY '$DB_PASS';
 GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$DB_USER'@'localhost';
 GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$DB_USER'@'127.0.0.1';
-GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$DB_USER'@'192.168.%';
-GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$DB_USER'@'10.%';
-GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$DB_USER'@'172.16.%';
-GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$DB_USER'@'172.17.%';
-GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$DB_USER'@'172.18.%';
-GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$DB_USER'@'172.19.%';
-GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$DB_USER'@'172.2_.%';
-GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$DB_USER'@'172.30.%';
-GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$DB_USER'@'172.31.%';
 FLUSH PRIVILEGES;
 SQL
+
+# Remove os GRANT amplos da versão anterior, se existirem. Sem isso, uma
+# reinstalação deixaria as faixas antigas com ALL PRIVILEGES intactas.
+for h in '192.168.%' '10.%' '172.16.%' '172.17.%' '172.18.%' '172.19.%' \
+         '172.2_.%' '172.30.%' '172.31.%'; do
+    [[ "$h" == "$LAN_HOST" ]] && continue
+    mysql --batch -e "DROP USER IF EXISTS '$DB_USER'@'$h';" 2>/dev/null || true
+done
+
+if [[ -n "$LAN_HOST" ]]; then
+    mysql --batch <<SQL
+DROP USER IF EXISTS '$DB_USER'@'$LAN_HOST';
+CREATE USER '$DB_USER'@'$LAN_HOST' IDENTIFIED BY '$DB_PASS';
+GRANT SELECT, INSERT, UPDATE, DELETE ON \`$DB_NAME\`.* TO '$DB_USER'@'$LAN_HOST';
+FLUSH PRIVILEGES;
+SQL
+    echo "  -> terminais liberados em $LAN_HOST (SELECT/INSERT/UPDATE/DELETE, sem DDL)"
+fi
+echo "  -> central com privilégio total apenas via localhost/127.0.0.1"
 
 # Permite conexões externas (necessário pro papel 'servidor').
 # Procura o config certo (10.x usa /etc/mysql/mariadb.conf.d/50-server.cnf
@@ -138,6 +169,28 @@ for cfg in /etc/mysql/mariadb.conf.d/50-server.cnf /etc/mysql/my.cnf; do
         break
     fi
 done
+
+# ─── Firewall ───────────────────────────────────────────────────────────────
+# O bind-address=0.0.0.0 acima expõe a 3306 em todas as interfaces. Se o ufw
+# estiver presente, restringe a porta à LAN — assim a exposição real fica no
+# tamanho do /24 da loja, e não de tudo que alcançar a máquina.
+#
+# Não ATIVA o ufw se ele estiver inativo: ligar firewall no meio de uma
+# instalação remota é uma boa forma de perder o acesso. Só cria a regra e avisa.
+if command -v ufw >/dev/null 2>&1; then
+    if [[ -n "$LAN_HOST" ]]; then
+        UFW_CIDR="$(echo "$LAN_HOST" | sed 's/%$/0\/24/')"
+        ufw allow from "$UFW_CIDR" to any port 3306 proto tcp >/dev/null 2>&1 \
+            && echo "  -> ufw: 3306 liberada apenas para $UFW_CIDR"
+        ufw deny 3306/tcp >/dev/null 2>&1 || true
+    fi
+    if ! ufw status 2>/dev/null | grep -q '^Status: active'; then
+        echo "  !! ufw está INATIVO — as regras acima só valem depois de:  sudo ufw enable"
+    fi
+else
+    echo "  !! ufw não instalado — a porta 3306 fica exposta a toda a rede."
+    echo "     Recomendado:  apt install ufw && ufw allow from <lan>/24 to any port 3306"
+fi
 
 # Grava credenciais geradas no .env (preserva valores existentes em reinstalação).
 add_or_update_env() {

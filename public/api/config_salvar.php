@@ -50,6 +50,41 @@ if (in_array($rolePretendido, ['servidor', 'cliente'], true)
     );
 }
 
+// ── Bloqueio: não criar um SEGUNDO central por acidente ─────────────────────
+// Dois centrais na mesma loja significam dois bancos divergentes, fechamento de
+// caixa partido em dois e venda duplicada no ERP — e o estrago só aparece dias
+// depois, na conferência.
+//
+// O sinal mais confiável de que já existe um central é este PDV estar apontando
+// para outro host: se ele era CLIENTE de alguém, esse alguém é o central.
+//
+// Promover um terminal é legítimo quando o central morreu de vez, então existe
+// saída — mas exige confirmação explícita, para não acontecer por engano ao
+// mexer na tela de configuração.
+$roleAnterior = strtolower(trim((string) Env::get('PDV_ROLE', 'standalone')));
+$hostAnterior = trim((string) Env::get('PDV_SERVIDOR_HOST', ''));
+$apontavaParaOutro = $hostAnterior !== ''
+    && $hostAnterior !== '127.0.0.1'
+    && strtolower($hostAnterior) !== 'localhost';
+
+if ($rolePretendido === 'servidor'
+    && $roleAnterior === 'cliente'
+    && $apontavaParaOutro
+    && empty($dados['confirmar_troca_central'])) {
+    Response::erro(
+        sprintf(
+            'Este PDV é terminal do central %s. Transformá-lo em servidor cria um SEGUNDO '
+            . 'banco na loja: os dois passam a divergir, o fechamento de caixa fica partido '
+            . 'e as vendas duplicam no ERP. Se o central %s foi desativado de vez e este PDV '
+            . 'deve assumir, reenvie com "confirmar_troca_central": true.',
+            $hostAnterior,
+            $hostAnterior
+        ),
+        409,
+        ['central_atual' => $hostAnterior, 'requer_confirmacao' => 'confirmar_troca_central']
+    );
+}
+
 $alteradas = [];
 foreach ($permitidas as $chave) {
     if (!array_key_exists($chave, $dados)) continue;
