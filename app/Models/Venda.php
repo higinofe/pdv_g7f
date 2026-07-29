@@ -13,6 +13,58 @@ use App\Helpers\Database;
  */
 class Venda
 {
+    /** Teto de tentativas para erros TEMPORÁRIOS (rede, 5xx) antes de desistir. */
+    public const MAX_TENTATIVAS = 20;
+
+    /**
+     * UUID v4 aleatório, usado como chave de idempotência no ERP.
+     *
+     * Aleatório e não derivado de propósito. A versão anterior derivava de
+     * (pdv_id + id local), o que trazia dois problemas: o id muda quando a
+     * venda é replicada pro banco central (gerando uuids diferentes para a
+     * mesma venda, justamente no caso em que o ERP precisava deduplicar), e a
+     * unicidade passava a depender de o PDV_ID estar configurado corretamente
+     * em cada máquina — sendo que o default de fábrica é '001' para todas.
+     *
+     * Como agora o uuid é PERSISTIDO na criação, o determinismo não serve mais
+     * para nada: ninguém precisa recalculá-lo.
+     */
+    public static function gerarUuid(): string
+    {
+        $bytes = random_bytes(16);
+        $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40); // versão 4
+        $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80); // variante
+        return self::formatarUuid(bin2hex($bytes));
+    }
+
+    /**
+     * Fórmula ANTIGA (determinística por pdv+id). Mantida só para o backfill
+     * das vendas que já existiam: o uuid gerado aqui é o mesmo que já foi
+     * enviado ao ERP dentro de `observacoes`, o que preserva a rastreabilidade
+     * e permite ao ERP casar a limpeza retroativa de duplicatas.
+     *
+     * NÃO usar para vendas novas — ver gerarUuid().
+     */
+    public static function uuidLegado(string $pdv, int $vendaId): string
+    {
+        $bytes = hash('sha256', "pdv-{$pdv}-venda-{$vendaId}", true);
+        $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
+        $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
+        return self::formatarUuid(bin2hex(substr($bytes, 0, 16)));
+    }
+
+    private static function formatarUuid(string $hex): string
+    {
+        return sprintf(
+            '%s-%s-%s-%s-%s',
+            substr($hex, 0, 8),
+            substr($hex, 8, 4),
+            substr($hex, 12, 4),
+            substr($hex, 16, 4),
+            substr($hex, 20, 12)
+        );
+    }
+
     /**
      * Cria a venda + itens + pagamentos em uma única transação.
      * Retorna o ID local da venda.
@@ -60,11 +112,11 @@ class Venda
                 'INSERT INTO vendas
                     (operador_id, pdv_id, pdv_nome, sessao_id, forma_pagamento, valor_total,
                      valor_desconto, valor_recebido, valor_troco, status,
-                     enviado_erp, enviado_central)
+                     enviado_erp, enviado_central, uuid)
                  VALUES
                     (:operador_id, :pdv_id, :pdv_nome, :sessao_id, :forma, :total,
                      :desc, :recebido, :troco, :status,
-                     0, :enviado_central)'
+                     0, :enviado_central, :uuid)'
             );
             $stmt->execute([
                 ':operador_id' => $cabecalho['operador_id'] ?? null,
@@ -78,6 +130,9 @@ class Venda
                 ':troco'       => $valorTroco,
                 ':status'      => $cabecalho['status'] ?? 'pendente',
                 ':enviado_central' => $precisaDrenar,
+                // Gerado AQUI, uma única vez. Daqui pra frente acompanha a
+                // venda imutável, inclusive na replicação pro banco central.
+                ':uuid'        => self::gerarUuid(),
             ]);
             $vendaId = (int) $pdo->lastInsertId();
 
@@ -210,6 +265,78 @@ class Venda
     }
 
     /**
+     * Registra uma falha TEMPORÁRIA (rede, 5xx): incrementa o contador e guarda
+     * o erro, mas mantém a venda na fila. Ao passar de MAX_TENTATIVAS a venda é
+     * rejeitada, para não ficar tentando para sempre — era o comportamento
+     * antigo, e a própria equipe do ERP apontou que martelava a API deles.
+     */
+    public static function registrarFalhaEnvio(int $id, string $erro): void
+    {
+        $pdo = Database::pdo();
+        $pdo->prepare(
+            'UPDATE vendas
+                SET tentativas_envio = COALESCE(tentativas_envio, 0) + 1,
+                    ultimo_erro      = :erro,
+                    atualizado_em    = :now
+              WHERE id = :id'
+        )->execute([':erro' => mb_substr($erro, 0, 500), ':now' => Database::now(), ':id' => $id]);
+
+        $stmt = $pdo->prepare('SELECT tentativas_envio FROM vendas WHERE id = ?');
+        $stmt->execute([$id]);
+        if ((int) $stmt->fetchColumn() >= self::MAX_TENTATIVAS) {
+            self::rejeitar($id, sprintf(
+                'Desistindo após %d tentativas. Último erro: %s',
+                self::MAX_TENTATIVAS,
+                $erro
+            ));
+        }
+    }
+
+    /**
+     * Marca a venda como REJEITADA: o ERP recusou o conteúdo (400/422) e
+     * reenviar igual não vai ajudar. Sai da fila automática, mas continua
+     * recuperável por ação explícita do operador (ver reenfileirar()) — pode
+     * haver correção no cadastro do ERP que torne a venda válida depois.
+     */
+    public static function rejeitar(int $id, string $erro): void
+    {
+        Database::pdo()->prepare(
+            "UPDATE vendas
+                SET status        = 'rejeitada',
+                    ultimo_erro   = :erro,
+                    atualizado_em = :now
+              WHERE id = :id"
+        )->execute([':erro' => mb_substr($erro, 0, 500), ':now' => Database::now(), ':id' => $id]);
+    }
+
+    /**
+     * Devolve uma venda rejeitada para a fila de envio, zerando o contador.
+     * É o caminho de recuperação depois de o operador corrigir a causa.
+     */
+    public static function reenfileirar(int $id): void
+    {
+        Database::pdo()->prepare(
+            "UPDATE vendas
+                SET status           = 'pendente',
+                    tentativas_envio = 0,
+                    ultimo_erro      = NULL,
+                    atualizado_em    = :now
+              WHERE id = :id AND enviado_erp = 0"
+        )->execute([':now' => Database::now(), ':id' => $id]);
+    }
+
+    /** Vendas rejeitadas — para a UI listar e o operador reenviar. */
+    public static function rejeitadas(): array
+    {
+        return Database::pdo()->query(
+            "SELECT id, pdv_id, valor_total, tentativas_envio, ultimo_erro, criado_em
+               FROM vendas
+              WHERE status = 'rejeitada' AND enviado_erp = 0
+              ORDER BY id DESC"
+        )->fetchAll();
+    }
+
+    /**
      * Vendas que ainda precisam ir para a API do ERP.
      *
      * Filtra por `enviado_erp = 0` e não por `status='pendente'`: os dois
@@ -224,10 +351,12 @@ class Venda
      */
     public static function pendentes(): array
     {
+        // 'rejeitada' fica fora: o ERP recusou o conteúdo e reenviar igual só
+        // repetiria o erro. Volta à fila por ação do operador (reenfileirar).
         $stmt = Database::pdo()->query(
             "SELECT * FROM vendas
               WHERE enviado_erp = 0
-                AND status <> 'cancelada'
+                AND status NOT IN ('cancelada', 'rejeitada')
               ORDER BY id"
         );
         return $stmt->fetchAll();

@@ -1,0 +1,219 @@
+# Plano de instalação — 1 a 5 PDVs em rede local
+
+**Público:** quem instala em loja
+**Regra de ouro:** **o primeiro PDV instalado é o CENTRAL.** Todos os outros se conectam
+nele.
+
+---
+
+## 0. Antes de ir para a loja — checklist
+
+| | Item | Por quê |
+|---|---|---|
+| ☐ | IP **fixo** reservado para o central | Se o IP mudar, **todos** os terminais caem em contingência de uma vez e em silêncio |
+| ☐ | Nome de cada PDV cadastrado no ERP | `?pdv=` é resolvido em `pdvs` por nome. Nome não cadastrado → fila pausada |
+| ☐ | Nomes com **≤ 30 caracteres** | Limite de `pdvs.nome` no ERP |
+| ☐ | Token da API (escopo empresa) | Um só, fica no central |
+| ☐ | `PDV_ID` decidido para cada máquina | `pdv_01`, `pdv_02`, … Nunca o default `001` |
+| ☐ | Senha do MariaDB definida | Usada pelos terminais para conectar no central |
+| ☐ | Confirmar qual máquina fica **ligada por mais tempo** | Candidata natural a central |
+
+### Quem deve ser o central
+
+O central hospeda o banco, transmite ao ERP e roda o cron. Se ele desligar, a loja entra em
+contingência — funciona, mas é degradado.
+
+**Ordem de preferência:**
+
+1. Máquina de **retaguarda** que fica sempre ligada (melhor opção — não precisa ser um caixa)
+2. O caixa que abre primeiro e fecha por último
+3. Qualquer caixa, com a instrução explícita: **o central é o último a desligar**
+
+---
+
+## 1. Instalar o PDV CENTRAL
+
+```bash
+sudo bash deploy/install.sh
+```
+
+O instalador cuida do MariaDB, dos GRANTs para a rede local e do `bind-address`.
+
+### 1.1 Configurar (tela de configuração, `Ctrl+,`)
+
+| Campo | Valor |
+|---|---|
+| `API_URL` | URL do ERP, **terminando em `/api/pdv`** |
+| `API_TOKEN` | token da empresa |
+| `PDV_ID` | `pdv_01` — **nunca** `001` |
+| `PDV_NOME` | nome cadastrado no ERP (≤ 30 chars) |
+| `PDV_ROLE` | `servidor` |
+| `PDV_SERVIDOR_HOST` | `127.0.0.1` (forçado automaticamente) |
+| `PDV_SERVIDOR_SENHA` | a senha definida na instalação |
+
+> O PDV **bloqueia** salvar papel `servidor` ou `cliente` com `PDV_ID` no default. Isso é
+> intencional: dois terminais com o mesmo `PDV_ID` fariam um enxergar o caixa aberto do outro.
+
+### 1.2 Validar antes de seguir
+
+```bash
+# banco respondendo e schema aplicado
+php -r 'require "/var/www/pdv/app/bootstrap.php";
+  echo App\Helpers\Database::modo(), " / ", App\Helpers\Database::driver(), "\n";'
+# esperado: servidor / mysql
+
+# MariaDB escutando na rede (não só em 127.0.0.1)
+ss -tlnp | grep 3306
+
+# IP a anotar para os terminais
+hostname -I | awk '{print $1}'
+```
+
+Na tela de configuração, use **Testar conexão**: valida URL, token e — se o ERP já tiver
+implementado a validação de `?pdv=` no `/carga` — também se o nome do PDV está cadastrado.
+
+☑ **Só avance quando o central estiver transmitindo venda ao ERP com sucesso.** Um terminal
+apontando para um central mal configurado gera diagnóstico confuso.
+
+---
+
+## 2. Instalar cada TERMINAL (do 2º ao 5º)
+
+```bash
+sudo bash deploy/install.sh
+```
+
+### 2.1 Verificar que já existe um central na rede
+
+**Antes de configurar**, confirme que você não vai criar um segundo central por engano — dois
+centrais significam dois bancos divergentes e vendas duplicadas no ERP:
+
+```bash
+# troque pelo IP do central
+nc -z -w2 192.168.0.10 3306 && echo "central encontrado" || echo "NAO alcançado"
+```
+
+Se não alcançar: problema de rede/firewall — **resolva antes**, não instale como servidor.
+
+### 2.2 Configurar
+
+| Campo | Valor |
+|---|---|
+| `PDV_ID` | `pdv_02`, `pdv_03`, … — **único por máquina** |
+| `PDV_NOME` | nome deste terminal, cadastrado no ERP |
+| `PDV_ROLE` | `cliente` |
+| `PDV_SERVIDOR_HOST` | **IP fixo do central** |
+| `PDV_SERVIDOR_SENHA` | mesma senha do MariaDB do central |
+| `API_URL` / `API_TOKEN` | preencha igual ao central |
+
+> **Por que o terminal também leva token?** Na operação normal ele não usa: quem transmite é
+> o central. O token existe para a **contingência** — se o central cair, o terminal pode
+> enviar por conta própria.
+
+### 2.3 Validar
+
+```bash
+php -r 'require "/var/www/pdv/app/bootstrap.php";
+  echo App\Helpers\Database::modo(), "\n";'
+# esperado: cliente_online
+```
+
+Se vier `cliente_offline`, veja o motivo — ele é explícito:
+
+```bash
+php -r 'require "/var/www/pdv/app/bootstrap.php";
+  echo App\Helpers\Database::ultimoErroConexao(), "\n";'
+```
+
+Causas mais comuns, em ordem:
+
+| Sintoma | Causa |
+|---|---|
+| `Connection timed out` | central desligado, IP errado, ou firewall |
+| `Connection refused` | MariaDB parado, ou ainda em `bind-address=127.0.0.1` |
+| `Access denied` | senha diferente da do central, ou GRANT não cobre a faixa de IP |
+| `banco na versão N, precisa da M` | **atualize o central primeiro** |
+
+☑ Teste de aceitação do terminal: abra caixa, faça uma venda e confirme que ela aparece no
+banco do **central**.
+
+---
+
+## 3. Ordem de atualização (importante)
+
+**Sempre o central primeiro, depois os terminais.**
+
+O terminal não aplica DDL no banco compartilhado — isso é do central. Se um terminal for
+atualizado antes, ele detecta que o central está atrasado, **cai em contingência** e mostra:
+
+> *O PDV central está com o banco na versão 8, e este PDV precisa da 9. Atualize primeiro o
+> PDV central — enquanto isso este caixa opera em contingência local e as vendas são enviadas
+> assim que ele for atualizado.*
+
+Não há perda de venda, mas a loja opera degradada até o central subir.
+
+---
+
+## 4. Teste de aceitação da loja
+
+Faça na ordem, com o cliente presente:
+
+| # | Teste | Esperado |
+|---|---|---|
+| 1 | Venda no central | Aparece no ERP atribuída ao central |
+| 2 | Venda em cada terminal | Aparece no ERP atribuída **ao terminal**, não ao central |
+| 3 | Abrir caixa em dois PDVs ao mesmo tempo | Cada um com sua sessão, sem interferência |
+| 4 | **Desligar o central** e vender num terminal | Venda conclui; topbar avisa contingência; **sem travar** |
+| 5 | Religar o central | Terminal volta a `cliente_online` em até 30 s |
+| 6 | Conferir a venda da queda | Aparece no banco do central, **sem duplicar** no ERP |
+| 7 | Fechar caixa em cada PDV | Fechamento chega ao ERP com o PDV correto |
+
+O teste 4 é o que mais importa: **o caixa não pode travar quando o central cai.** Se cada
+clique demorar segundos, algo está errado na configuração de timeout.
+
+---
+
+## 5. Operação do dia a dia
+
+| Situação | O que fazer |
+|---|---|
+| Central precisa desligar | Desligue **por último**. Terminais continuam vendendo em contingência |
+| Terminal em contingência | Nada. Ele drena sozinho quando o central voltar |
+| Fila de envio pausada | Ler o motivo na tela; costuma ser `PDV_NOME` ou token. Corrigir a config **retoma a fila na hora** |
+| Venda rejeitada pelo ERP | Corrigir a causa (geralmente cadastro no ERP) e reenviar pela tela de rejeitadas |
+| Trocar o IP do central | Atualizar em **todos** os terminais. Eles reconectam na hora, sem esperar |
+| Levantar vendas retidas | `php /var/www/pdv/sync/levantamento.php` em cada PDV |
+
+---
+
+## 6. Segurança — pendências conhecidas
+
+O instalador atual libera o banco de forma **mais ampla que o necessário**. Antes de escalar
+para várias lojas, vale endurecer:
+
+| | Situação atual | Recomendado |
+|---|---|---|
+| Privilégios | `GRANT ALL` para os terminais | Terminal só precisa de `SELECT, INSERT, UPDATE, DELETE` (DDL é do central) |
+| Usuários | senha única para toda faixa privada | Um usuário por PDV |
+| Escopo de rede | GRANT para `192.168.%`, `10.%`, `172.16-31.%` | Restringir ao /24 real da loja |
+| Firewall | `ufw` inativo | Liberar 3306 só na interface da LAN |
+| Transporte | MySQL sem TLS | TLS no MariaDB — o tráfego inclui hash de senha de operador |
+
+**Risco concreto hoje:** com `bind-address=0.0.0.0`, GRANT amplo e firewall inativo, qualquer
+dispositivo na rede que tenha a senha alcança o banco. Se a loja tiver wifi de visitantes na
+**mesma** rede plana, isso é exposição real. Segmente a rede ou aplique as restrições acima.
+
+---
+
+## 7. Referência rápida
+
+| | |
+|---|---|
+| Papéis | `standalone` (isolado) · `servidor` (central) · `cliente` (terminal) |
+| Porta do banco | 3306 |
+| Cron | a cada 2 min; **só o central** transmite (terminal sai sem fazer nada) |
+| Timeout de conexão ao central | 2 s (curto de propósito) |
+| Pausa da contingência | 30 s por alvo |
+| Teto de reenvio ao ERP | 20 tentativas |
+| Detalhes do contrato com o ERP | `INTEGRACAO-ERP.md` |
+| Arquitetura interna | `ARQUITETURA-PDV.md` |

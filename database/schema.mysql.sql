@@ -128,8 +128,16 @@ CREATE TABLE IF NOT EXISTS vendas (
     -- enviado_erp — o central é base de fechamento e auditoria, não espelho do ERP.
     enviado_erp        TINYINT(1) NOT NULL DEFAULT 0,
     enviado_central    TINYINT(1) NOT NULL DEFAULT 1,
+    -- Chave de idempotência do ERP: gerada na criação e imutável (ver schema.sql).
+    uuid               VARCHAR(36) DEFAULT NULL,
+    -- Diagnóstico de envio: teto de tentativas e último erro.
+    tentativas_envio   INT NOT NULL DEFAULT 0,
+    ultimo_erro        TEXT DEFAULT NULL,
     criado_em          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     atualizado_em      DATETIME DEFAULT NULL,
+    -- MySQL permite múltiplos NULL num UNIQUE, então este índice equivale ao
+    -- "UNIQUE ... WHERE uuid IS NOT NULL" do SQLite sem precisar de truque.
+    UNIQUE KEY uniq_vendas_uuid  (uuid),
     INDEX idx_vendas_status      (status),
     INDEX idx_vendas_criado_em   (criado_em),
     INDEX idx_vendas_sessao      (sessao_id),

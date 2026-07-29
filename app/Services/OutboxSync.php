@@ -120,13 +120,23 @@ class OutboxSync
                     // marcada e o cron dele NÃO reenvia. É assim que se evita
                     // duplicata no ERP sem deixar de gravar no central.
                     // enviado_central=1 porque, aqui, a linha passa a existir nele.
+                    // O `uuid` VIAJA COM A LINHA — é a razão de ele ser gerado na
+                    // criação e não no envio. Sem isso o central geraria uma
+                    // chave de idempotência diferente (o id local não sobrevive
+                    // à replicação) e o ERP não conseguiria deduplicar a venda
+                    // que o terminal já tinha enviado durante a queda.
+                    //
+                    // O UNIQUE em vendas.uuid no central também funciona como
+                    // rede de segurança: uma drenagem repetida colide em vez de
+                    // criar linha duplicada.
                     $ins = $servidor->prepare(
                         'INSERT INTO vendas
                             (operador_id, pdv_id, pdv_nome, sessao_id, numero_pedido_erp,
                              forma_pagamento, valor_total, valor_desconto,
                              valor_recebido, valor_troco, status,
-                             enviado_erp, enviado_central, criado_em, atualizado_em)
-                         VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)'
+                             enviado_erp, enviado_central, uuid,
+                             tentativas_envio, ultimo_erro, criado_em, atualizado_em)
+                         VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)'
                     );
                     $ins->execute([
                         $vl['operador_id'], $vl['pdv_id'], $vl['pdv_nome'] ?? null,
@@ -134,6 +144,9 @@ class OutboxSync
                         $vl['forma_pagamento'], $vl['valor_total'], $vl['valor_desconto'],
                         $vl['valor_recebido'], $vl['valor_troco'], $vl['status'],
                         (int) ($vl['enviado_erp'] ?? 0),
+                        $vl['uuid'] ?? null,
+                        (int) ($vl['tentativas_envio'] ?? 0),
+                        $vl['ultimo_erro'] ?? null,
                         $vl['criado_em'], $vl['atualizado_em'],
                     ]);
                     $vendaServidorId = (int) $servidor->lastInsertId();

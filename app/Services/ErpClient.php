@@ -126,22 +126,115 @@ class ErpClient
 
         if ($resposta === false) {
             Logger::erro('Falha cURL no ERP', ['url' => $url, 'erro' => $erroCurl]);
-            return ['status' => 0, 'body' => null, 'erro' => $erroCurl ?: 'Sem conexão com o ERP'];
+            return [
+                'status'      => 0,
+                'body'        => null,
+                'erro'        => $erroCurl ?: 'Sem conexão com o ERP',
+                'codigo_erro' => null,
+            ];
         }
 
         $json = json_decode($resposta, true);
 
         if ($status >= 400) {
-            $msgErp = is_array($json) && !empty($json['error']) ? (string) $json['error'] : null;
-            Logger::erro('Erro HTTP do ERP', ['url' => $url, 'status' => $status, 'body' => $resposta]);
+            // O ERP manda o código técnico em `code` (token_ausente,
+            // token_invalido, pdv_ausente, pdv_nao_cadastrado, payload_invalido)
+            // e a mensagem humana em `message`. Versões anteriores da API usavam
+            // só `error`, então aceitamos os dois formatos.
+            $codigoErp = null;
+            $msgErp    = null;
+            if (is_array($json)) {
+                if (!empty($json['code']))     $codigoErp = (string) $json['code'];
+                elseif (!empty($json['error'])) $codigoErp = (string) $json['error'];
+
+                if (!empty($json['message']))   $msgErp = (string) $json['message'];
+                elseif (!empty($json['error'])) $msgErp = (string) $json['error'];
+            }
+
+            Logger::erro('Erro HTTP do ERP', [
+                'url'    => $url,
+                'status' => $status,
+                'code'   => $codigoErp,
+                'body'   => $resposta,
+            ]);
+
             return [
                 'status' => $status,
                 'body'   => $json,
-                'erro'   => $msgErp ?: 'ERP retornou HTTP ' . $status,
+                'erro'   => $msgErp ?: ($codigoErp ?: 'ERP retornou HTTP ' . $status),
+                // É o que permite distinguir erro de CONFIGURAÇÃO de erro de
+                // PAYLOAD — ver ErpClient::classificarFalha().
+                'codigo_erro' => $codigoErp,
             ];
         }
 
-        return ['status' => $status, 'body' => $json, 'erro' => null];
+        return ['status' => $status, 'body' => $json, 'erro' => null, 'codigo_erro' => null];
+    }
+
+    // Classes de falha de envio. O que decide o tratamento não é o código HTTP
+    // em si, é DE QUEM É O DEFEITO.
+    public const FALHA_TEMPORARIA = 'temporaria'; // rede, 5xx, 408/429 — tenta de novo
+    public const FALHA_AMBIENTE   = 'ambiente';   // config errada — pausa e alerta
+    public const FALHA_PAYLOAD    = 'payload';    // venda inválida — rejeita
+    public const FALHA_DUPLICATA  = 'duplicata';  // já existe no ERP — trata como sucesso
+
+    /**
+     * Classifica uma resposta de erro do ERP.
+     *
+     * O tratamento anterior — "todo status >= 400 é falha reenviável" — fazia o
+     * cron martelar a API de 2 em 2 minutos, para sempre, em erros que nunca
+     * melhoram (payload inválido, token errado). A própria equipe do ERP
+     * apontou isso, com razão.
+     *
+     * A distinção que importa:
+     *   AMBIENTE  → a venda está correta, a CONFIGURAÇÃO está errada. Rejeitar
+     *               seria péssimo: um PDV_NOME digitado errado transformaria
+     *               centenas de vendas boas em rejeitadas definitivas. Pausa.
+     *   PAYLOAD   → a venda em si é inválida. Rejeita (recuperável por
+     *               reenfileiramento, caso a causa seja corrigida no ERP).
+     */
+    public static function classificarFalha(array $resp): string
+    {
+        $status = (int) ($resp['status'] ?? 0);
+        $codigo = (string) ($resp['codigo_erro'] ?? '');
+
+        // Sem resposta HTTP = falha de rede/cURL.
+        if ($status === 0) return self::FALHA_TEMPORARIA;
+
+        if ($status === 409) return self::FALHA_DUPLICATA;
+
+        // Sobrecarga e timeout do lado do servidor melhoram sozinhos.
+        if (in_array($status, [408, 425, 429], true)) return self::FALHA_TEMPORARIA;
+        if ($status >= 500) return self::FALHA_TEMPORARIA;
+
+        // Códigos que o ERP devolve em `code`. Classificar por eles primeiro é
+        // mais confiável que pelo status, e protege contra mudança de status no
+        // futuro. Confirmados com a equipe do ERP:
+        //   401 token_ausente | token_invalido
+        //   403 pdv_ausente   | pdv_nao_cadastrado
+        //   422 payload_invalido
+        $codigo = strtolower($codigo);
+        if ($codigo !== '') {
+            $ambiente = ['token_ausente', 'token_invalido', 'pdv_ausente', 'pdv_nao_cadastrado'];
+            foreach ($ambiente as $c) {
+                if (str_contains($codigo, $c)) return self::FALHA_AMBIENTE;
+            }
+            if (str_contains($codigo, 'payload_invalido')) return self::FALHA_PAYLOAD;
+        }
+
+        // Erro de configuração/ambiente: autenticação, autorização ou rota
+        // inexistente. Nada disso é culpa da venda.
+        //
+        // O 404 entra aqui de propósito: endpoint errado é configuração. Vale
+        // lembrar que `/cupom-fiscal` NÃO existe na API — se algum dia o
+        // CupomService for ativado sem contrato acordado, o 404 dele NÃO deve
+        // passar por aqui (ver comentário no CupomService).
+        if (in_array($status, [401, 403, 404], true)) return self::FALHA_AMBIENTE;
+
+        // Sobra o 4xx de conteúdo (400, 422, ...).
+        if ($status >= 400) return self::FALHA_PAYLOAD;
+
+        return self::FALHA_TEMPORARIA;
     }
 
     /**

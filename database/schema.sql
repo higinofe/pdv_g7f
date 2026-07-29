@@ -128,6 +128,16 @@ CREATE TABLE IF NOT EXISTS vendas (
     -- drenagem porque "a API já tem" faria o fechamento subnotificar.
     enviado_erp        INTEGER NOT NULL DEFAULT 0,
     enviado_central    INTEGER NOT NULL DEFAULT 1,
+    -- Chave de idempotência enviada ao ERP. Gerada UMA VEZ na criação e
+    -- persistida, justamente para não mudar em retransmissão nem quando a
+    -- venda é replicada pro banco central (a replicação atribui um id novo, e
+    -- derivar o uuid do id na hora do envio produzia uuids diferentes para a
+    -- mesma venda — o ERP não conseguia deduplicar).
+    uuid               TEXT,
+    -- Diagnóstico de envio ao ERP. tentativas_envio serve de teto para erros
+    -- temporários; ultimo_erro é o que a UI mostra numa venda rejeitada.
+    tentativas_envio   INTEGER NOT NULL DEFAULT 0,
+    ultimo_erro        TEXT,
     criado_em          TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     atualizado_em      TEXT,
     FOREIGN KEY (operador_id) REFERENCES operadores(id),
@@ -139,6 +149,9 @@ CREATE INDEX IF NOT EXISTS idx_vendas_criado_em ON vendas (criado_em);
 CREATE INDEX IF NOT EXISTS idx_vendas_sessao    ON vendas (sessao_id);
 CREATE INDEX IF NOT EXISTS idx_vendas_env_erp     ON vendas (enviado_erp);
 CREATE INDEX IF NOT EXISTS idx_vendas_env_central ON vendas (enviado_central);
+-- Único: duas vendas nunca podem compartilhar uuid, senão o ERP dedupli‐
+-- caria vendas legítimas. Parcial porque linhas antigas têm uuid NULL.
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_vendas_uuid ON vendas (uuid) WHERE uuid IS NOT NULL;
 
 -- Itens de cada venda
 CREATE TABLE IF NOT EXISTS venda_itens (

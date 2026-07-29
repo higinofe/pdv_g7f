@@ -46,7 +46,7 @@ class Database
      * Esquecer de incrementar faz a mudança de schema não chegar aos bancos já
      * instalados. É o único ponto de manutenção manual desse mecanismo.
      */
-    private const SCHEMA_VERSAO = '8';
+    private const SCHEMA_VERSAO = '9';
     private const CHAVE_SCHEMA_VERSAO = 'schema_versao';
 
     /**
@@ -616,6 +616,31 @@ class Database
             );
         }
 
+        // v7 rodada 3: preenche o uuid das vendas que já existiam.
+        //
+        // Usa a fórmula ANTIGA (determinística por pdv+id) de propósito: é o
+        // mesmo valor que já foi enviado ao ERP dentro de `observacoes`, então
+        // a venda continua rastreável e o ERP consegue casar a limpeza
+        // retroativa de duplicatas. Vendas NOVAS usam uuid aleatório.
+        //
+        // Não há risco de colidir com o índice único: a fórmula depende do id,
+        // que é chave primária, logo os valores gerados são distintos.
+        if (self::colunaExiste($pdo, 'vendas', 'uuid')) {
+            $pendentes = $pdo->query('SELECT id, pdv_id FROM vendas WHERE uuid IS NULL')->fetchAll();
+            if ($pendentes) {
+                $pdvPadrao = (string) Env::get('PDV_ID', '000');
+                $stmt = $pdo->prepare('UPDATE vendas SET uuid = ? WHERE id = ? AND uuid IS NULL');
+                foreach ($pendentes as $v) {
+                    $pdvVenda = (string) ($v['pdv_id'] ?? '');
+                    if ($pdvVenda === '') $pdvVenda = $pdvPadrao;
+                    $stmt->execute([
+                        \App\Models\Venda::uuidLegado($pdvVenda, (int) $v['id']),
+                        (int) $v['id'],
+                    ]);
+                }
+            }
+        }
+
         if (self::tabelaExiste($pdo, 'venda_pagamentos') && self::tabelaExiste($pdo, 'vendas')) {
             $pdo->exec(
                 "INSERT INTO venda_pagamentos (venda_id, forma, valor, ordem)
@@ -666,6 +691,15 @@ class Database
         }
         self::garantirColuna($pdo, 'vendas',        'pdv_nome', 'varchar:120');
         self::garantirColuna($pdo, 'sessoes_caixa', 'pdv_nome', 'varchar:120');
+
+        // v7 rodada 3 — uuid persistido (idempotência no ERP) e diagnóstico de envio.
+        if (self::garantirColuna($pdo, 'vendas', 'uuid', 'varchar:36')) {
+            // Único, senão o ERP deduplicaria vendas legítimas. Parcial no
+            // SQLite porque linhas antigas ficam NULL até o backfill.
+            self::garantirIndice($pdo, 'vendas', 'uniq_vendas_uuid', 'uuid', true, 'uuid IS NOT NULL');
+        }
+        self::garantirColuna($pdo, 'vendas', 'tentativas_envio', 'inteiro', 'NOT NULL DEFAULT 0');
+        self::garantirColuna($pdo, 'vendas', 'ultimo_erro',      'texto');
 
         self::garantirColuna($pdo, 'sessoes_caixa', 'operador_fechamento_id', 'inteiro');
         self::garantirColuna($pdo, 'sessoes_caixa', 'dados_fechamento',       'json');
@@ -734,13 +768,29 @@ class Database
         }
     }
 
-    /** Cria índice se não existir (MySQL não tem CREATE INDEX IF NOT EXISTS). */
-    private static function garantirIndice(PDO $pdo, string $tabela, string $indice, string $colunas): void
-    {
+    /**
+     * Cria índice se não existir (MySQL não tem CREATE INDEX IF NOT EXISTS).
+     *
+     * $where só se aplica ao SQLite (índice parcial). No MySQL ele é ignorado
+     * de propósito: como o MySQL permite múltiplos NULL num UNIQUE, um
+     * "UNIQUE (col)" já tem o mesmo efeito de "UNIQUE (col) WHERE col IS NOT
+     * NULL" — que é o único uso de $where aqui.
+     */
+    private static function garantirIndice(
+        PDO $pdo,
+        string $tabela,
+        string $indice,
+        string $colunas,
+        bool $unico = false,
+        string $where = ''
+    ): void {
         if (!self::tabelaExiste($pdo, $tabela)) return;
 
+        $tipo = $unico ? 'UNIQUE INDEX' : 'INDEX';
+
         if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') {
-            $pdo->exec("CREATE INDEX IF NOT EXISTS {$indice} ON {$tabela} ({$colunas})");
+            $filtro = $where !== '' ? " WHERE {$where}" : '';
+            $pdo->exec("CREATE {$tipo} IF NOT EXISTS {$indice} ON {$tabela} ({$colunas}){$filtro}");
             return;
         }
 
@@ -752,7 +802,7 @@ class Database
         if ($stmt->fetchColumn()) return;
 
         try {
-            $pdo->exec("CREATE INDEX {$indice} ON {$tabela} ({$colunas})");
+            $pdo->exec("CREATE {$tipo} {$indice} ON {$tabela} ({$colunas})");
         } catch (PDOException $e) {
             // Mesma corrida do garantirColuna().
             $stmt->execute([$tabela, $indice]);
