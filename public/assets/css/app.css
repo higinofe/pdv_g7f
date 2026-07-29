@@ -1145,6 +1145,54 @@ kbd {
 .modal-card.sem-preco .sp-acoes .btn-primario { min-width: 160px; }
 
 /* ===========================================================
+   Assinatura "powered by G7F Soluções".
+   ===========================================================
+   Aparece em três telas (vazio da frente de caixa, caixa fechado e descanso com
+   o caixa aberto) pelo partial _partials/powered_by.php.
+
+   Regra de ouro: nunca disputar atenção com a operação. Fica apagada, não
+   recebe clique (pointer-events) e não entra em seleção de texto — num kiosk
+   com touch, um arrasto acidental selecionaria o texto e deixaria o realce azul
+   na tela até alguém tocar em outro lugar. */
+.powered-by {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: clamp(10px, 1.4vh, 12px);
+    letter-spacing: .04em;
+    white-space: nowrap;
+    pointer-events: none;
+    user-select: none;
+    /* Sobre fundo claro (frente de caixa). O splash sobrescreve abaixo. */
+    color: var(--g-muted, #7f8c8d);
+    opacity: .38;
+}
+.powered-by .pb-rotulo { text-transform: lowercase; }
+.powered-by .pb-nome   { font-weight: 600; }
+.powered-by .pb-logo {
+    width: clamp(14px, 1.8vh, 16px);
+    height: auto;
+    display: block;
+    /* A arte é azul-neon saturada: em cima de uma assinatura apagada ela viraria
+       o elemento mais forte do canto. Dessaturada, acompanha o texto. */
+    filter: grayscale(.55);
+    opacity: .85;
+}
+
+/* No splash a assinatura ocupa uma linha própria da faixa escura. A faixa já é
+   `flex-wrap: wrap`, então basta a base de 100% para ela descer sozinha — sem
+   posicionamento absoluto e sem offset chumbado, que quebraria quando a altura
+   da faixa mudasse. */
+.splash .powered-by {
+    flex-basis: 100%;
+    justify-content: center;
+    color: #fff;
+    opacity: .3;
+    margin-top: 2px;
+}
+.splash .powered-by .pb-logo { filter: none; opacity: .5; }
+
+/* ===========================================================
    Vendas não aceitas pelo ERP (Ctrl+J) + estado da fila.
    =========================================================== */
 .modal-card.rejeitadas { width: min(980px, 96vw); }
@@ -1565,7 +1613,19 @@ body.app .pdv {
 .atalho-btn:disabled { opacity: 0.5; cursor: default; }
 .atalho-btn:disabled:hover { border-color: var(--g-b-forte); color: var(--g-txt); }
 
-.pdv-entrada-spacer { flex: 1; }
+/* O spacer virou o lugar da assinatura: continua empurrando o rodapé pra baixo
+   (flex: 1), mas agora ancora o conteúdo no fim do vazio. `min-height: 0` porque
+   um filho flex sem isso não deixa o spacer encolher quando a coluna aperta —
+   em 768px de altura ele roubaria espaço do cupom. */
+.pdv-entrada-spacer {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding-bottom: clamp(6px, 1.4vh, 16px);
+    overflow: hidden;
+}
 .pdv-entrada-rodape { font-size: 12px; color: var(--g-muted); }
 .pdv-entrada-rodape strong { color: var(--g-txt); }
 

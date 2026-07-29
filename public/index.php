@@ -94,6 +94,13 @@ $jsVer  = max(
                     <button type="button" class="splash-help" id="btn-ajuda" title="Ajuda (Ctrl+H)">Ajuda <span class="kbd-inline">Ctrl+H</span></button>
                     <button type="button" class="splash-sistema" id="btn-sistema" title="Reiniciar / Desligar (Ctrl+Shift+P)">⏻ Sistema <span class="kbd-inline">Ctrl+Shift+P</span></button>
                 </span>
+                <!-- Assinatura em LINHA PRÓPRIA da faixa (flex-basis: 100% no
+                     CSS). Na primeira linha ela não caberia: em 1366px a faixa
+                     já fecha em ~1360px, e entrar ali empurrava a mensagem
+                     principal para duas linhas. Aqui, e não sobre a arte, porque
+                     a faixa é a única região com contraste garantido em todos os
+                     slides — os de caixa fechado e os institucionais. -->
+                <?php include __DIR__ . '/_partials/powered_by.php'; ?>
             </div>
         </main>
 
@@ -227,7 +234,12 @@ $jsVer  = max(
                     <button type="button" class="atalho-btn" data-menu="calculadora">Calculadora<span class="kbd-mono">F12</span></button>
                 </div>
 
-                <div class="pdv-entrada-spacer"></div>
+                <!-- O vazio entre os atalhos e o rodapé é grande em 1366×768 e
+                     era só espaço morto. A assinatura mora nele, apagada, sem
+                     concorrer com nada da operação. -->
+                <div class="pdv-entrada-spacer">
+                    <?php include __DIR__ . '/_partials/powered_by.php'; ?>
+                </div>
                 <div class="pdv-entrada-rodape">
                     ECF: <strong>001</strong> · STATUS: <strong>LIVRE — CAIXA ABERTO</strong>
                 </div>
