@@ -614,7 +614,7 @@ if (!emSplash) {
     const syncEl       = document.getElementById('sync-status');
     const syncLabelEl  = document.getElementById('sync-label');
     const syncBadgeEl  = document.getElementById('sync-pendentes');
-    let syncEstado     = { online: null, pendentes: 0 };
+    let syncEstado     = { online: null, pendentes: 0, rejeitadas: 0, pausa: null };
     let syncEnviando   = false;
 
     function pintarSync({ online, pendentes }) {
@@ -634,21 +634,65 @@ if (!emSplash) {
             : (online ? 'Conectado ao ERP' : 'Sem conexão com o ERP');
     }
 
+    // ---------- Banner de fila do ERP: pausada e/ou com vendas rejeitadas ----------
+    // Duas condições distintas, um banner só (espaço na topbar é escasso). A
+    // pausa vence a rejeição na cor porque é a que trava TUDO: com a fila
+    // pausada nenhuma venda sai, mesmo as que não têm problema nenhum.
+    const erpBannerEl    = document.getElementById('erp-banner');
+    const erpBannerTexto = erpBannerEl?.querySelector('.db-banner-texto');
+
+    function pintarErp({ pausa, rejeitadas }) {
+        if (!erpBannerEl) return;
+        if (pausa) {
+            erpBannerEl.hidden = false;
+            erpBannerEl.classList.remove('aviso');
+            erpBannerTexto.textContent = 'Envio ao ERP pausado — clique';
+            erpBannerEl.title = pausa.motivo || 'Envio ao ERP pausado por erro de configuração';
+            return;
+        }
+        if (rejeitadas > 0) {
+            erpBannerEl.hidden = false;
+            erpBannerEl.classList.add('aviso');
+            erpBannerTexto.textContent = `${rejeitadas} venda(s) não aceita(s) pelo ERP — clique`;
+            erpBannerEl.title = 'O ERP recusou o conteúdo dessas vendas. Clique para ver o motivo e reenviar.';
+            return;
+        }
+        erpBannerEl.hidden = true;
+    }
+
     async function atualizarSync() {
         if (syncEnviando) return;
         try {
             const r = await api.syncStatus();
-            syncEstado = { online: !!r.online, pendentes: r.pendentes || 0 };
+            syncEstado = {
+                online:     !!r.online,
+                pendentes:  r.pendentes || 0,
+                rejeitadas: r.rejeitadas || 0,
+                pausa:      r.pausa || null,
+            };
             pintarSync(syncEstado);
+            pintarErp(syncEstado);
         } catch {
-            syncEstado = { online: false, pendentes: syncEstado.pendentes };
+            // O endpoint local caiu: a única coisa que sabemos é que não há
+            // status novo. Preserva pendentes/rejeitadas/pausa em vez de zerar —
+            // apagar o banner aqui faria parecer que o problema se resolveu.
+            syncEstado = { ...syncEstado, online: false };
             pintarSync(syncEstado);
         }
     }
 
+    erpBannerEl?.addEventListener('click', () => abrirRejeitadas());
+
     async function reenviarPendentes() {
         if (syncEnviando) return;
+        // Fila pausada: reenviar produziria N vezes o mesmo erro de ambiente.
+        // Manda o operador pro lugar onde o motivo está escrito.
+        if (syncEstado.pausa) {
+            toast('Envio pausado: ' + (syncEstado.pausa.motivo || 'erro de configuração'), 'aviso', 8000);
+            return abrirRejeitadas();
+        }
         if (syncEstado.pendentes === 0) {
+            if (syncEstado.rejeitadas > 0) return abrirRejeitadas();
             return toast(syncEstado.online ? 'Nada pendente.' : 'Sem conexão com o ERP.', 'aviso');
         }
         if (!syncEstado.online) {
@@ -680,6 +724,150 @@ if (!emSplash) {
             atualizarSync();
         }
     }
+
+    // ---------- Tela de vendas rejeitadas (Ctrl+J / banner / menu) ----------
+    // Rejeição é o ÚNICO desfecho terminal do envio ao ERP: a venda sai da fila
+    // automática e só volta por ação de gente. Sem esta tela ela ficaria presa
+    // para sempre, com o ERP sem a venda e o fechamento de caixa contando ela.
+    let rejeitadasCarregando = false;
+
+    async function abrirRejeitadas() {
+        modal.abrir('modal-rejeitadas');
+        await carregarRejeitadas();
+    }
+
+    async function carregarRejeitadas() {
+        if (rejeitadasCarregando) return;
+        rejeitadasCarregando = true;
+
+        const resumoEl = document.getElementById('rj-resumo');
+        const listaEl  = document.getElementById('rj-lista');
+        const todasEl  = document.getElementById('rj-todas');
+        const pausaEl  = document.getElementById('rj-pausa');
+        if (!resumoEl || !listaEl) { rejeitadasCarregando = false; return; }
+
+        resumoEl.textContent = 'Carregando…';
+        listaEl.innerHTML = '';
+        todasEl.disabled = true;
+
+        try {
+            const r = await api.vendasRejeitadas();
+            const lista = Array.isArray(r.rejeitadas) ? r.rejeitadas : [];
+
+            // Pausa aparece mesmo com a lista vazia: é justamente o caso em que
+            // nada foi rejeitado e nada está sendo enviado.
+            if (r.pausa) {
+                pausaEl.hidden = false;
+                document.getElementById('rj-pausa-motivo').textContent = r.pausa.motivo || '';
+            } else {
+                pausaEl.hidden = true;
+            }
+
+            if (lista.length === 0) {
+                resumoEl.textContent = r.pausa
+                    ? 'Nenhuma venda rejeitada — a fila está parada por configuração, não por venda inválida.'
+                    : 'Nenhuma venda rejeitada. Tudo que saiu do caixa foi aceito pelo ERP.';
+                todasEl.disabled = true;
+                // Mantém o estado da topbar coerente com o que a tela mostra.
+                syncEstado = { ...syncEstado, rejeitadas: 0, pausa: r.pausa || null };
+                pintarErp(syncEstado);
+                return;
+            }
+
+            const total = lista.reduce((s, v) => s + (Number(v.valor_total) || 0), 0);
+            resumoEl.textContent =
+                `${lista.length} venda(s) recusada(s) pelo ERP, somando ${fmt.moeda(total)}. `
+                + 'O dinheiro já entrou no caixa — falta o pedido no ERP.';
+
+            listaEl.innerHTML = lista.map(v => `
+                <tr>
+                    <td class="rj-id">#${escapar(v.id)}</td>
+                    <td>${escapar(v.pdv_id ?? '—')}</td>
+                    <td class="rj-data">${escapar(dataCurta(v.criado_em))}</td>
+                    <td class="num">${fmt.moeda(v.valor_total)}</td>
+                    <td class="num">${escapar(v.tentativas_envio ?? 0)}</td>
+                    <td class="rj-erro" title="${escapar(v.ultimo_erro ?? '')}">${escapar(v.ultimo_erro ?? '—')}</td>
+                    <td><button type="button" class="btn-secundario rj-reenviar"
+                                data-venda="${escapar(v.id)}">Reenviar</button></td>
+                </tr>
+            `).join('');
+
+            listaEl.querySelectorAll('.rj-reenviar').forEach(btn => {
+                btn.addEventListener('click', () => reenviarRejeitada(Number(btn.dataset.venda), btn));
+            });
+            todasEl.disabled = false;
+
+            syncEstado = { ...syncEstado, rejeitadas: lista.length, pausa: r.pausa || null };
+            pintarErp(syncEstado);
+        } catch (err) {
+            resumoEl.textContent = 'Falha ao consultar as vendas rejeitadas: ' + (err?.message || '');
+        } finally {
+            rejeitadasCarregando = false;
+        }
+    }
+
+    // Data no formato do banco (YYYY-MM-DD HH:MM:SS) → DD/MM HH:MM.
+    // Recorta a string em vez de usar Date(): o valor não tem timezone e o
+    // parse do formato separado por espaço é definido por implementação, então
+    // a hora exibida ficaria à mercê do navegador. Recortar não tem esse risco.
+    function dataCurta(valor) {
+        const m = String(valor ?? '').match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+        return m ? `${m[3]}/${m[2]} ${m[4]}:${m[5]}` : (valor || '—');
+    }
+
+    // O loading vive DENTRO da tentativa, não em volta dela: quando a elevação
+    // de admin expirou, chamarComoAdmin abre o modal de senha entre as duas
+    // tentativas — e o overlay de loading tem z-index 300 contra 100 dos modais,
+    // então soterraria o campo de senha e deixaria o operador olhando um
+    // spinner eterno.
+    function comLoading(mensagem, fn) {
+        return () => {
+            const stop = loading(mensagem);
+            return Promise.resolve(fn()).finally(stop);
+        };
+    }
+
+    async function reenviarRejeitada(vendaId, btn) {
+        if (!(vendaId > 0)) return;
+        btn.disabled = true;
+        try {
+            const r = await chamarComoAdmin(
+                'Reenviar venda ao ERP',
+                comLoading(`Reenviando a venda #${vendaId} ao ERP…`,
+                           () => api.vendaReenfileirar(vendaId))
+            );
+            toast(r.mensagem || 'Venda devolvida à fila.', r.enviada ? 'sucesso' : 'aviso', 7000);
+            await carregarRejeitadas();
+            atualizarSync();
+        } catch (err) {
+            toast('Falha ao reenviar: ' + (err?.message || ''), 'erro', 7000);
+            btn.disabled = false;
+        }
+    }
+
+    document.getElementById('rj-atualizar')?.addEventListener('click', carregarRejeitadas);
+
+    document.getElementById('rj-todas')?.addEventListener('click', async () => {
+        const ok = await confirmar({
+            titulo:    'Reenviar todas as vendas rejeitadas?',
+            mensagem:  'Cada venda volta para a fila e o envio é tentado na hora. '
+                     + 'Se a causa da recusa não foi corrigida no ERP, elas serão recusadas de novo.',
+            confirmar: 'Reenviar todas',
+        });
+        if (!ok) return;
+
+        try {
+            const r = await chamarComoAdmin(
+                'Reenviar vendas ao ERP',
+                comLoading('Reenviando vendas rejeitadas…', () => api.vendasReenfileirarTodas())
+            );
+            toast(r.mensagem || 'Vendas devolvidas à fila.', (r.falhas ?? 0) > 0 ? 'aviso' : 'sucesso', 7000);
+            await carregarRejeitadas();
+            atualizarSync();
+        } catch (err) {
+            toast('Falha ao reenviar: ' + (err?.message || ''), 'erro', 7000);
+        }
+    });
 
     syncEl?.addEventListener('click', reenviarPendentes);
     atualizarSync();
@@ -1056,6 +1244,7 @@ if (!emSplash) {
         'consulta':          () => abrirConsulta(),
         'consultar-produto': () => abrirConsulta(),
         'atualizar-precos':  () => atualizarPrecos(),
+        'vendas-rejeitadas': () => abrirRejeitadas(),
         'cancelar-item':     () => cancelarItem(),
         'cancelar-cupom':    () => cancelarVenda(),
         'sangria':           () => abrirMovimento('sangria'),
@@ -1144,6 +1333,13 @@ if (!emSplash) {
                 // "ver código-fonte" da página.
                 e.preventDefault();
                 atualizarPrecos();
+                return;
+            }
+            if (k === 'j') {                // Ctrl+J — vendas reJeitadas pelo ERP
+                // preventDefault SEMPRE — o Ctrl+J do Chrome abre a lista de
+                // downloads (mesmo motivo do Ctrl+U acima).
+                e.preventDefault();
+                abrirRejeitadas();
                 return;
             }
             if (k === 'e') {                // Ctrl+E — Encerrar caixa (alternativa

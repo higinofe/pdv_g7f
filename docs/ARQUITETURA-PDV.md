@@ -108,7 +108,17 @@ central recebe a venda já marcada e não reenvia.
 fila transformaria 200 vendas boas em rejeitadas definitivas. Com a pausa, corrige a config e
 as 200 seguem — sem ação por venda. Salvar configuração libera a pausa na hora.
 
-Rejeitadas são recuperáveis por `POST /api/vendas_rejeitadas.php`.
+Rejeitadas são recuperáveis por `POST /api/vendas_rejeitadas.php`, e a UI expõe isso em
+<kbd>Ctrl</kbd>+<kbd>J</kbd> (menu F2 → *Vendas rejeitadas*). Um banner na topbar aparece
+sozinho: **vermelho** com a fila pausada, **âmbar** quando há venda recusada.
+
+Os dois estados precisam de aviso visível porque falham em silêncio — a venda já foi cobrada e
+o dinheiro está na gaveta; o que falta é o pedido no ERP. Sem o banner, o único sintoma seria o
+contador de pendentes subindo na topbar, que parece fila lenta e não fila parada.
+
+⚠️ O contador de pendentes da topbar usa o **mesmo filtro de `Venda::pendentes()`**
+(`enviado_erp = 0 AND status NOT IN ('cancelada','rejeitada')`). Se você mudar um, mude o
+outro: um badge que não bate com a fila real é pior que badge nenhum.
 
 ## 6b. Sessão de caixa na contingência
 
@@ -216,6 +226,7 @@ default `001` — dois terminais iguais fariam um enxergar o caixa aberto do out
 | Replicação contingência → central | `app/Services/OutboxSync.php` |
 | Fechamento de caixa | `app/Models/Caixa.php`, `app/Services/FechamentoSync.php` |
 | Cron (2 min) | `sync/sync.php` — sai sem fazer nada em `cliente_online` |
+| Tela de rejeitadas + banner | `public/api/vendas_rejeitadas.php`, `sync_status.php`, `app.js` (`abrirRejeitadas`, `pintarErp`) |
 | Levantamento de retidas | `sync/levantamento.php` |
 | Instalação | `deploy/` e `INSTALACAO-REDE.md` |
 

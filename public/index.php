@@ -156,6 +156,15 @@ $jsVer  = max(
                 <span class="db-banner-icone">⚠</span>
                 <span class="db-banner-texto">PDV servidor offline</span>
             </button>
+            <!-- v7 — fila de envio ao ERP parada por erro de ambiente (token,
+                 URL, PDV_NOME fora do cadastro) ou vendas recusadas pelo ERP.
+                 Sem este banner, a fila para em silêncio: o operador vê só o
+                 contador de pendentes subindo. Pintado por pintarErp(). -->
+            <button type="button" class="db-banner" id="erp-banner" hidden
+                    title="Clique para ver o motivo e as vendas afetadas">
+                <span class="db-banner-icone">⚠</span>
+                <span class="db-banner-texto">Envio ao ERP pausado</span>
+            </button>
             <button class="sync-status" id="sync-status" type="button"
                     title="Status da conexão com o ERP — clique para reenviar pendentes">
                 <span class="sync-dot"></span>
@@ -462,6 +471,7 @@ $jsVer  = max(
                     <button type="button" data-menu="atalhos">Atalhos de teclado<span>F1</span></button>
                 </div>
                 <div class="menu-grid menu-extra">
+                    <button type="button" data-menu="vendas-rejeitadas">Vendas rejeitadas<span>Ctrl+J</span></button>
                     <button type="button" data-menu="config">Configurações<span>Ctrl+,</span></button>
                     <button type="button" data-menu="reiniciar-caixa">Reiniciar caixa<span>Ctrl+R</span></button>
                     <button type="button" data-menu="sistema">Sistema (desligar)<span>Ctrl+⇧P</span></button>
@@ -687,6 +697,52 @@ $jsVer  = max(
                     </button>
                 </div>
                 <p class="hint">Atalho: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd></p>
+            </div>
+        </div>
+    </div>
+
+    <!-- v7 — vendas que o ERP recusou por conteúdo (422) e estado da fila.
+         Consome GET /api/vendas_rejeitadas.php. Rejeição é o único desfecho
+         terminal de envio; sem esta tela a venda ficaria presa sem ninguém
+         saber. Reenviar exige senha de administrador (o backend revalida). -->
+    <div class="modal" id="modal-rejeitadas" hidden>
+        <div class="modal-card glass rejeitadas">
+            <header>
+                <h2>Vendas não aceitas pelo ERP</h2>
+                <button class="btn-fechar" data-fechar aria-label="Fechar">×</button>
+            </header>
+            <div class="modal-body">
+                <!-- Aviso de fila pausada: erro de AMBIENTE não rejeita venda
+                     nenhuma, então a lista abaixo pode estar vazia e ainda
+                     assim nada estar sendo enviado. -->
+                <div class="rj-pausa" id="rj-pausa" hidden>
+                    <strong>Fila de envio pausada.</strong>
+                    <span id="rj-pausa-motivo"></span>
+                    <span class="rj-pausa-dica">Nenhuma venda foi rejeitada por isso. Corrija a
+                    configuração (<kbd>Ctrl</kbd>+<kbd>,</kbd>) e o envio retoma sozinho.</span>
+                </div>
+
+                <p class="rj-resumo" id="rj-resumo">Carregando…</p>
+
+                <div class="rj-tabela-wrap">
+                    <table class="rj-tabela">
+                        <thead>
+                            <tr>
+                                <th>Venda</th><th>PDV</th><th>Data</th>
+                                <th class="num">Valor</th><th class="num">Tent.</th>
+                                <th>Motivo da recusa</th><th></th>
+                            </tr>
+                        </thead>
+                        <tbody id="rj-lista"></tbody>
+                    </table>
+                </div>
+
+                <div class="rj-acoes">
+                    <button type="button" class="btn-secundario" id="rj-atualizar">Atualizar lista</button>
+                    <button type="button" class="btn-primario" id="rj-todas" disabled>Reenviar todas</button>
+                </div>
+                <p class="hint">Reenviar só resolve se a causa foi corrigida no ERP (cadastro do
+                produto, por exemplo). O valor e os itens da venda são preservados em qualquer caso.</p>
             </div>
         </div>
     </div>

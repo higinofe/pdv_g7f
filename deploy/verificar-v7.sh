@@ -61,6 +61,7 @@ ARQS="app/Helpers/PausaEnvio.php app/Helpers/Database.php app/Models/Venda.php
       app/Models/Caixa.php app/Services/ErpClient.php app/Services/CupomService.php
       app/Services/VendaSync.php app/Services/OutboxSync.php
       public/api/config_salvar.php public/api/vendas_rejeitadas.php
+      public/api/sync_status.php public/index.php
       sync/levantamento.php sync/sync.php"
 N_OK=0; N_TOT=0
 for f in $ARQS; do
@@ -87,8 +88,16 @@ titulo "3. Migração v9 (SQLite local)"
 MODO=$(php -r 'ob_start(); require "/var/www/pdv/app/bootstrap.php"; ob_end_clean(); echo App\Helpers\Database::modo();' 2>&1 | tail -1)
 eq "modo" "standalone" "$MODO"
 eq "schema_versao" "10" "$(q "SELECT valor FROM configuracoes WHERE chave='schema_versao'")"
+# `case` sobre o resultado, não `| grep -q`: sob `set -o pipefail` um grep -q que
+# casa cedo mata o produtor com SIGPIPE e o pipeline devolve 141. Aqui a saída é
+# pequena e sempre cabe no buffer do pipe, então passava — mas é a mesma
+# armadilha que fez o guard do bloco 10 falhar silenciosamente.
+COLUNAS=$(q "PRAGMA table_info(vendas);")
 for c in uuid tentativas_envio ultimo_erro; do
-  if q "PRAGMA table_info(vendas);" | grep -q "|$c|"; then ok "coluna vendas.$c"; else falha "coluna vendas.$c ausente"; fi
+  case "$COLUNAS" in
+    *"|$c|"*) ok "coluna vendas.$c" ;;
+    *)        falha "coluna vendas.$c ausente" ;;
+  esac
 done
 if [ -n "$(q "SELECT name FROM sqlite_master WHERE type='index' AND name='uniq_vendas_uuid'")" ]; then
   ok "índice único uniq_vendas_uuid"
@@ -348,6 +357,72 @@ if command -v curl >/dev/null; then
   rm -f "$CK"
 else aviso "curl ausente — smoke HTTP pulado"; fi
 
+# ── 8b. alerta de pausa e tela de rejeitadas ─────────────────────────────────
+# O backend de recuperação existia desde a rodada 3 sem nenhuma UI consumindo —
+# venda recusada e fila parada eram invisíveis para quem está no caixa. Este
+# bloco cobre as duas metades: os campos que o endpoint precisa devolver e a
+# fiação da tela que os consome.
+titulo "8b. Alerta de pausa e tela de vendas rejeitadas"
+
+# --- fiação do frontend (grep: é o que quebra silenciosamente num refactor) ---
+tem() { if grep -q "$2" "$3" 2>/dev/null; then ok "$1"; else falha "$1 (não achei '$2' em $3)"; fi; }
+tem "banner do ERP na topbar"        'id="erp-banner"'            public/index.php
+tem "modal de rejeitadas"            'id="modal-rejeitadas"'      public/index.php
+tem "aviso de pausa dentro do modal" 'id="rj-pausa"'              public/index.php
+tem "entrada no menu F2"             'data-menu="vendas-rejeitadas"' public/index.php
+tem "api.vendasRejeitadas"           'vendasRejeitadas'           public/assets/js/api.js
+tem "api.vendaReenfileirar"          'vendaReenfileirar'          public/assets/js/api.js
+tem "api.vendasReenfileirarTodas"    'vendasReenfileirarTodas'    public/assets/js/api.js
+tem "pintarErp (banner)"             'function pintarErp'         public/assets/js/app.js
+tem "abrirRejeitadas (tela)"         'function abrirRejeitadas'   public/assets/js/app.js
+tem "atalho Ctrl+J"                  "k === 'j'"                  public/assets/js/app.js
+tem "ação no mapa do menu"           "'vendas-rejeitadas'"        public/assets/js/app.js
+
+# O contador da topbar TEM que usar o filtro do schema 8. Com `status='pendente'`
+# ele mentiria sobre o tamanho da fila real (Venda::pendentes() usa enviado_erp).
+if grep -q "enviado_erp = 0" public/api/sync_status.php; then
+  ok "badge de pendentes usa o filtro enviado_erp"
+else
+  falha "sync_status.php não usa enviado_erp — badge divergiria de Venda::pendentes()"
+fi
+
+# --- comportamento real: venda rejeitada + pausa vigente pelo HTTP ------------
+if command -v curl >/dev/null; then
+  q "INSERT INTO vendas (pdv_id, forma_pagamento, valor_total, status, uuid, tentativas_envio, ultimo_erro, enviado_erp)
+     VALUES ('ZZTESTE','dinheiro',37.90,'rejeitada','zzteste-0000-4000-8000-000000000001',3,'HTTP 422: payload_invalido',0);"
+  php -r 'ob_start(); require "/var/www/pdv/app/bootstrap.php"; ob_end_clean();
+          App\Helpers\PausaEnvio::pausar("pdv_nao_cadastrado","teste de pausa");' >/dev/null 2>&1
+
+  CK2=$(mktemp)
+  curl -s -c "$CK2" -X POST http://localhost/api/login.php -H 'Content-Type: application/json' \
+       -d '{"usuario":"admin","senha":"4578"}' -o /dev/null
+  LER() { curl -s -b "$CK2" http://localhost/api/sync_status.php \
+          | php -r '$d=json_decode(file_get_contents("php://stdin"),true); echo $d["'"$1"'"] ?? "";'; }
+
+  eq "sync_status: rejeitadas"  "1" "$(LER rejeitadas)"
+  eq "sync_status: pausa.codigo" "pdv_nao_cadastrado" \
+     "$(curl -s -b "$CK2" http://localhost/api/sync_status.php \
+        | php -r '$d=json_decode(file_get_contents("php://stdin"),true); echo $d["pausa"]["codigo"] ?? "";')"
+  eq "vendas_rejeitadas: lista a venda" "1" \
+     "$(curl -s -b "$CK2" http://localhost/api/vendas_rejeitadas.php \
+        | php -r '$d=json_decode(file_get_contents("php://stdin"),true); echo count($d["rejeitadas"] ?? []);')"
+
+  # Rejeitada NÃO conta como pendente: ela não está na fila (o cron não a tenta).
+  eq "rejeitada fora do badge de pendentes" "0" "$(LER pendentes_vendas)"
+
+  # Reenfileirar devolve à fila e libera a pausa — é o caminho de recuperação.
+  curl -s -b "$CK2" -X POST http://localhost/api/vendas_rejeitadas.php \
+       -H 'Content-Type: application/json' -d '{"todas":true}' -o /dev/null
+  eq "após reenfileirar: sai de rejeitada" "0" \
+     "$(q "SELECT COUNT(*) FROM vendas WHERE pdv_id='ZZTESTE' AND status='rejeitada'")"
+  eq "após reenfileirar: volta pra fila"   "1" \
+     "$(q "SELECT COUNT(*) FROM vendas WHERE pdv_id='ZZTESTE' AND enviado_erp=0 AND status='pendente'")"
+  rm -f "$CK2"
+  limpar 2>/dev/null; trap limpar EXIT INT TERM
+else
+  aviso "curl ausente — teste HTTP de pausa/rejeitadas pulado"
+fi
+
 # ── 9. estado final ──────────────────────────────────────────────────────────
 titulo "9. Estado final do banco"
 eq "vendas"      "$ANTES_VENDAS" "$(q "SELECT COUNT(*) FROM vendas")"
@@ -370,6 +445,26 @@ fi
 if [ "$SEM_COMMIT" = "1" ]; then
   echo; echo "  ✓ tudo passou. --sem-commit: nada foi commitado."; exit 0
 fi
+
+# O bloco de commit abaixo é da RODADA 3: mensagem fixa e uma lista de arquivos
+# daquela rodada, incluindo `git add -u docs/`. Se a rodada 3 já está no
+# histórico, commitar de novo daria a mudança de hoje com a mensagem de ontem —
+# foi exatamente o que aconteceu antes deste guard existir. Depois que ela
+# entrou, o script é só verificador.
+#
+# `case` em vez de `| grep -q`: grep -q fecha o pipe no primeiro casamento, o
+# git morre de SIGPIPE, e com `set -o pipefail` (linha 11) o pipeline devolve
+# 141 — ou seja, o teste falhava JUSTAMENTE quando o padrão casava. Foi assim
+# que a primeira versão deste guard passou batido.
+HISTORICO=$(git log --oneline -100 2>/dev/null || true)
+case "$HISTORICO" in
+  *"v7 rodada 3: classificação de falha"*)
+    echo
+    echo "  ! a rodada 3 já está commitada — este script não commita de novo."
+    echo "    A verificação passou; faça o commit da sua rodada à mão."
+    exit 0
+    ;;
+esac
 
 echo "  ✓ tudo passou — commitando"
 # --ignore-unmatch: sem ele, um único pathspec que não casa (arquivo untracked,

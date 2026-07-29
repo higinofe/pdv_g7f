@@ -28,14 +28,30 @@ cd /var/www/pdv && bash deploy/verificar-v7.sh --sem-commit
 | 6 | MariaDB | Migração v9 no central e os **tipos exatos** (`varchar(36)`, `tinyint(1)`) |
 | 7 | ★ Replicação | uuid **idêntico** no central, `enviado_erp` preservado, idempotência da drenagem |
 | 8 | Levantamento + HTTP | `sync/levantamento.php` roda; `db_estado` 200, `vendas_rejeitadas` 401 sem login e 200 com login |
+| 8b | Pausa + rejeitadas | Banner e tela fiados, `sync_status` devolvendo `pausa`/`rejeitadas`, e o reenfileiramento devolvendo a venda à fila |
 | 9 | Estado final | Banco volta ao original, modo `standalone`, overrides de teste removidos |
-| 10 | Commit | **Só se `falhas: 0`** |
+| 10 | Commit | **Só se `falhas: 0`** — e só enquanto a rodada 3 não estiver no histórico (ver abaixo) |
 
 **O bloco 7 é o mais importante.** É o que prova que o uuid não muda quando uma venda feita
 em contingência é replicada para o central — o furo que a equipe do ERP identificou, e a razão
 de existir esta rodada. As linhas dele aparecem marcadas com `*` na saída.
 
 ---
+
+## O bloco 10 não commita mais — de propósito
+
+A mensagem de commit e a lista de arquivos do bloco 10 são **da rodada 3**. Com ela já no
+histórico, o script detecta isso e sai sem commitar: continuar commitando daria à mudança de
+hoje a mensagem de ontem — e o `git add -u docs/` dele arrastaria qualquer doc alterado junto.
+Aconteceu de verdade antes do guard existir.
+
+Ou seja: **hoje o script é um verificador.** Rodar sem `--sem-commit` é seguro, e o commit é
+seu.
+
+> Detalhe que custou tempo: a primeira versão do guard usava `git log … | grep -q`. O `grep -q`
+> fecha o pipe no primeiro casamento, o `git` morre de `SIGPIPE`, e com `set -o pipefail` o
+> pipeline devolve 141 — o teste falhava **justamente quando o padrão casava**. Trocado por
+> `case`, que não tem pipe. A mesma armadilha estava latente no bloco 3.
 
 ## Três garantias embutidas
 
@@ -109,9 +125,17 @@ de não-staged antes de commitar, para conferência.
 
 ---
 
-## Pendência conhecida, fora desta rodada
+## Pendência conhecida, fora desta rodada — ✅ resolvida depois
 
-Não existe **tela** de vendas rejeitadas nem alerta visual de fila pausada. O backend está
-pronto (`GET /api/vendas_rejeitadas.php` devolve rejeitadas + estado da pausa), mas nenhuma
-interface consome isso ainda. Como o frontend tem alterações não commitadas, ficou de fora
-por decisão explícita.
+Na rodada 3 não existia **tela** de vendas rejeitadas nem alerta visual de fila pausada: o
+backend estava pronto (`GET /api/vendas_rejeitadas.php`) e nenhuma interface consumia. Ficou de
+fora porque o frontend tinha alterações não commitadas.
+
+Entregue depois, com o WIP de frontend já commitado:
+
+| | |
+|---|---|
+| Banner na topbar (`#erp-banner`) | Vermelho quando a fila está pausada, âmbar quando há venda recusada. Clicar abre a tela |
+| Tela `#modal-rejeitadas` | <kbd>Ctrl</kbd>+<kbd>J</kbd>, menu F2 ou clique no banner. Lista venda, PDV, data, valor, tentativas e o motivo da recusa |
+| Reenvio | Por venda ou "Reenviar todas". Exige senha de admin (o backend revalida) |
+| `sync_status.php` | Passou a devolver `rejeitadas` e `pausa`, e o badge de pendentes usa o filtro do schema 8 (`enviado_erp = 0`) em vez de `status = 'pendente'` |

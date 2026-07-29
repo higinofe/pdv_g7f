@@ -76,6 +76,12 @@ export const api = {
     syncVendas:      ()                => api.post('/api/sync_vendas.php',     {}),
     syncFechamentos: ()                => api.post('/api/sync_fechamentos.php',{}),
 
+    // Vendas que o ERP recusou por conteúdo (422). O POST exige senha admin —
+    // use chamarComoAdmin() no caller.
+    vendasRejeitadas:        ()        => api.get ('/api/vendas_rejeitadas.php'),
+    vendaReenfileirar:       (id)      => api.post('/api/vendas_rejeitadas.php', { venda_id: id }),
+    vendasReenfileirarTodas: ()        => api.post('/api/vendas_rejeitadas.php', { todas: true }),
+
     // Comandas — só a importação do cadastro do ERP (o PDV não opera comandas)
     comandasSync:    ()                => api.post('/api/comandas_sync.php',   {}),
 

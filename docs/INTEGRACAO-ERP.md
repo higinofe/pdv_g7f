@@ -72,12 +72,17 @@ stub e está **desativado por decisão explícita**, porque a rota não existe n
 foi blindado para que um 404 dele **não** pause a fila de vendas. Se algum dia o cupom fiscal
 entrar, o contrato precisa ser acordado antes.
 
-### Validar `?pdv=` no `/carga` também — pedido em aberto
+### Validar `?pdv=` no `/carga` também — ✅ resolvido
 
-O PDV usa `/carga` como teste de conexão na tela de configuração. Se um `?pdv=` desconhecido
-retornar `403 pdv_nao_cadastrado` **nesse** endpoint, o operador descobre o erro **ao salvar a
-configuração**, antes de vender qualquer coisa. É de longe o melhor lugar para essa falha
-aparecer.
+O PDV usa `/carga` como teste de conexão na tela de configuração, e pediu que um `?pdv=`
+desconhecido retornasse `403 pdv_nao_cadastrado` **nesse** endpoint — para o operador descobrir
+o erro ao salvar a configuração, antes de vender qualquer coisa.
+
+**Já funciona, e nunca precisou de código novo:** `/carga`, `/comandas`, `/operadores` e
+`/venda` estão todos no mesmo `Route::middleware('api.token')->prefix('pdv')`, então o mesmo
+middleware que valida `?pdv=` em `/venda` já roda em `/carga`. Um `PDV_NOME` errado estoura
+`403 pdv_nao_cadastrado` na tela de configuração. Verificado pelo time do ERP em
+`AuthenticateApiToken` + `routes/api.php`.
 
 ---
 
@@ -278,3 +283,4 @@ SELECT COUNT(*) AS retidas, COALESCE(SUM(valor_total),0) AS valor_retido,
 | 2 | ERP levantou: terminais cadastrados, falha permanente vs temporária, token em `pdvs`, `product_id` null, limpeza retroativa, formato de `numero`, shape do fechamento |
 | 3 | ERP levantou: XML (não existe no PDV), recuperabilidade de `rejeitada`, unicidade de `PDV_ID` |
 | Final | ERP entregou B1, opção A e resolução por código; PDV entregou a classificação de falhas, `uuid` persistido e `codigo`/EAN |
+| Conferência | ERP auditou este contrato contra o próprio código (`PdvController`, `AuthenticateApiToken`, `Api\PdvFechamentoController`, `routes/api.php`, migrations) e confirmou os 13 itens implementados. Único ajuste: a validação de `?pdv=` no `/carga` já existia — a seção §3 foi corrigida |
