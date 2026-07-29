@@ -1,6 +1,20 @@
-# Decisão pendente — sessão de caixa na contingência
+# Decisão — sessão de caixa na contingência
 
-**Status:** aguardando decisão
+> **✅ RESOLVIDO — opção C implementada.** Ver `ARQUITETURA-PDV.md` §6b para como ficou.
+> Este documento é mantido como registro do raciocínio e das alternativas descartadas.
+>
+> **Premissas assumidas** na ausência de decisão de negócio (fáceis de trocar):
+>
+> - **D1** — sessão fechada no central durante a queda: a sessão de contingência é replicada
+>   como `fechada` (nenhum fechamento já enviado é alterado) e um **alerta** registra o motivo
+>   e a ação. Não adotei o bloqueio preventivo porque o central não tem como saber quais
+>   terminais têm venda pendente enquanto estão offline.
+> - **D2** — `valor_abertura` da sessão de contingência é **mantido como informado**. Cada
+>   sessão é uma unidade contábil própria, com sua abertura e seu fechamento; zerar
+>   distorceria o fechamento dela. Somar aberturas de sessões distintas é questão de
+>   relatório, não de dado.
+
+**Status:** implementado
 **Impacto:** fechamento de caixa (dinheiro)
 **Contexto:** `ARQUITETURA-PDV.md` §5 e §7
 

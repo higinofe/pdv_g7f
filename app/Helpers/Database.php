@@ -46,7 +46,7 @@ class Database
      * Esquecer de incrementar faz a mudança de schema não chegar aos bancos já
      * instalados. É o único ponto de manutenção manual desse mecanismo.
      */
-    private const SCHEMA_VERSAO = '9';
+    private const SCHEMA_VERSAO = '10';
     private const CHAVE_SCHEMA_VERSAO = 'schema_versao';
 
     /**
@@ -700,6 +700,11 @@ class Database
         }
         self::garantirColuna($pdo, 'vendas', 'tentativas_envio', 'inteiro', 'NOT NULL DEFAULT 0');
         self::garantirColuna($pdo, 'vendas', 'ultimo_erro',      'texto');
+
+        // v7 Fase 6 — espelho da sessão de caixa na contingência.
+        if (self::garantirColuna($pdo, 'sessoes_caixa', 'sessao_central_id', 'inteiro')) {
+            self::garantirIndice($pdo, 'sessoes_caixa', 'idx_sessoes_central', 'sessao_central_id');
+        }
 
         self::garantirColuna($pdo, 'sessoes_caixa', 'operador_fechamento_id', 'inteiro');
         self::garantirColuna($pdo, 'sessoes_caixa', 'dados_fechamento',       'json');

@@ -86,7 +86,7 @@ echo "  estado antes: vendas=$ANTES_VENDAS itens=$ANTES_ITENS pagtos=$ANTES_PAGT
 titulo "3. Migração v9 (SQLite local)"
 MODO=$(php -r 'ob_start(); require "/var/www/pdv/app/bootstrap.php"; ob_end_clean(); echo App\Helpers\Database::modo();' 2>&1 | tail -1)
 eq "modo" "standalone" "$MODO"
-eq "schema_versao" "9" "$(q "SELECT valor FROM configuracoes WHERE chave='schema_versao'")"
+eq "schema_versao" "10" "$(q "SELECT valor FROM configuracoes WHERE chave='schema_versao'")"
 for c in uuid tentativas_envio ultimo_erro; do
   if q "PRAGMA table_info(vendas);" | grep -q "|$c|"; then ok "coluna vendas.$c"; else falha "coluna vendas.$c ausente"; fi
 done
@@ -192,7 +192,7 @@ PHP
   elif [ "$RC" != "0" ]; then
     falha "migração MySQL: $SAIDA"
   else
-    eq "schema_versao (MySQL)" "9" "$(echo "$SAIDA" | sed -n 's/^versao=//p')"
+    eq "schema_versao (MySQL)" "10" "$(echo "$SAIDA" | sed -n 's/^versao=//p')"
     eq "vendas.uuid"            "varchar(36)" "$(echo "$SAIDA" | sed -n 's/^col uuid=//p')"
     eq "vendas.enviado_erp"     "tinyint(1)"  "$(echo "$SAIDA" | sed -n 's/^col enviado_erp=//p')"
     eq "vendas.enviado_central" "tinyint(1)"  "$(echo "$SAIDA" | sed -n 's/^col enviado_central=//p')"
@@ -247,6 +247,85 @@ PHP
   eq "* a outra venda vai ser enviada" "0" "$(mysql -u root pdv -N -e "SELECT enviado_erp FROM vendas WHERE uuid='$UUID2';" 2>/dev/null)"
   eq "itens replicados" "1" "$(mysql -u root pdv -N -e "SELECT COUNT(*) FROM venda_itens WHERE venda_id=(SELECT id FROM vendas WHERE uuid='$UUID1');" 2>/dev/null)"
   eq "idempotência: 2a drenagem" "0" "$(php -r 'ob_start(); require "/var/www/pdv/app/bootstrap.php"; ob_end_clean(); echo App\Services\OutboxSync::drenar()["drenadas"];' 2>&1 | tail -1)"
+  php "$SCR/cfg.php" PDV_ROLE= PDV_SERVIDOR_HOST= >/dev/null 2>&1
+fi
+
+# ── 7b. sessão de caixa na contingência ──────────────────────────────────────
+titulo "7b. Sessão de caixa sobrevive à queda (Fase 6)"
+if [ "${MYSQL_OK:-0}" != "1" ]; then
+  aviso "MariaDB indisponível — teste de sessão pulado"
+else
+  cat > "$SCR/s.php" <<'PHP'
+<?php
+ob_start(); require '/var/www/pdv/app/bootstrap.php'; ob_end_clean();
+use App\Models\Caixa; use App\Models\Venda; use App\Helpers\Database as D;
+$a = $argv[1]; $pdv = 'ZZSESS';
+switch ($a) {
+  case 'abrir':  try { echo Caixa::abrir($pdv,1,100.0,'reg f6'), "\n"; } catch (Throwable $e) { echo "0\n"; } break;
+  case 'sessao': $s=Caixa::sessaoAberta($pdv);
+                 echo $s ? ($s['id'].'|'.($s['sessao_central_id'] ?? '')) : 'NENHUMA', "\n"; break;
+  case 'vender': $s=Caixa::sessaoAberta($pdv); if(!$s){echo "SEMSESSAO\n";break;}
+                 echo Venda::criar(
+                   ['operador_id'=>1,'pdv_id'=>$pdv,'pdv_nome'=>'zz','sessao_id'=>(int)$s['id'],
+                    'pagamentos'=>[['forma'=>'dinheiro','valor'=>31.00]],'valor_total'=>31.00],
+                   [['produto_codigo'=>'ZZ','descricao'=>'I','quantidade'=>1,'preco_unitario'=>31.00,'subtotal'=>31.00]]
+                 ), "\n"; break;
+  case 'drenar': echo App\Services\OutboxSync::drenar()['drenadas'], "\n"; break;
+}
+PHP
+  limpa_sess() {
+    sqlite3 database/pdv.db "PRAGMA foreign_keys=ON;
+      DELETE FROM venda_itens      WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id='ZZSESS');
+      DELETE FROM venda_pagamentos WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id='ZZSESS');
+      DELETE FROM vendas WHERE pdv_id='ZZSESS'; DELETE FROM sessoes_caixa WHERE pdv_id='ZZSESS';" 2>/dev/null
+    mysql -u root pdv -e "
+      DELETE FROM venda_itens      WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id='ZZSESS');
+      DELETE FROM venda_pagamentos WHERE venda_id IN (SELECT id FROM vendas WHERE pdv_id='ZZSESS');
+      DELETE FROM vendas WHERE pdv_id='ZZSESS'; DELETE FROM sessoes_caixa WHERE pdv_id='ZZSESS';" >/dev/null 2>&1
+  }
+  limpa_sess
+
+  # online: abre caixa no central e confirma que o espelho nasce
+  php "$SCR/cfg.php" PDV_ROLE=cliente PDV_SERVIDOR_HOST=127.0.0.1 >/dev/null 2>&1
+  sqlite3 database/pdv.db "DELETE FROM configuracoes WHERE chave='runtime.central_offline';" 2>/dev/null
+  ID_CENTRAL=$(php "$SCR/s.php" abrir 2>/dev/null | tail -1)
+  php "$SCR/s.php" sessao >/dev/null 2>&1   # dispara o espelho
+  eq "sessão criada no central"  "1" "$(mysql -u root pdv -N -e "SELECT COUNT(*) FROM sessoes_caixa WHERE pdv_id='ZZSESS';" 2>/dev/null)"
+  eq "espelho no SQLite aponta pro central" "$ID_CENTRAL" "$(q "SELECT sessao_central_id FROM sessoes_caixa WHERE pdv_id='ZZSESS'")"
+
+  # central cai: a sessão tem que continuar visível e a venda tem que passar
+  php "$SCR/cfg.php" PDV_SERVIDOR_HOST=10.255.255.1 >/dev/null 2>&1
+  SESS_QUEDA=$(php "$SCR/s.php" sessao 2>/dev/null | tail -1)
+  if [ "$SESS_QUEDA" = "NENHUMA" ]; then
+    falha "★ sessão invisível na queda (operador tomaria 409 e não venderia)"
+  else
+    ok "★ sessão visível na queda (era o 409): $SESS_QUEDA"
+  fi
+  VENDA_QUEDA=$(php "$SCR/s.php" vender 2>/dev/null | tail -1)
+  if [ "$VENDA_QUEDA" = "SEMSESSAO" ]; then falha "venda bloqueada na queda"; else ok "venda concluída na queda (id=$VENDA_QUEDA)"; fi
+
+  # fechar durante a queda deve ser recusado (totais sairiam parciais)
+  if command -v curl >/dev/null; then
+    CKS=$(mktemp)
+    curl -s -c "$CKS" -X POST http://localhost/api/login.php -H 'Content-Type: application/json' \
+         -d '{"usuario":"admin","senha":"4578"}' -o /dev/null
+    php "$SCR/cfg.php" PDV_ID=ZZSESS >/dev/null 2>&1
+    eq "fechar na queda é recusado" "409" "$(curl -s -b "$CKS" -o /dev/null -w '%{http_code}' \
+        -X POST http://localhost/api/caixa_fechar.php -H 'Content-Type: application/json' -d '{"valor_informado":131}')"
+    php "$SCR/cfg.php" PDV_ID= >/dev/null 2>&1
+    rm -f "$CKS"
+  fi
+
+  # central volta: drenagem tem que preservar o vínculo com a sessão
+  php "$SCR/cfg.php" PDV_SERVIDOR_HOST=127.0.0.1 >/dev/null 2>&1
+  sqlite3 database/pdv.db "DELETE FROM configuracoes WHERE chave='runtime.central_offline';" 2>/dev/null
+  php "$SCR/s.php" drenar >/dev/null 2>&1
+  eq "★ venda drenada ligada à sessão do central" "$ID_CENTRAL" \
+     "$(mysql -u root pdv -N -e "SELECT COALESCE(sessao_id,'NULL') FROM vendas WHERE pdv_id='ZZSESS' LIMIT 1;" 2>/dev/null)"
+  eq "★ fechamento enxerga a venda da queda" "31.00" \
+     "$(mysql -u root pdv -N -e "SELECT FORMAT(COALESCE(SUM(v.valor_total),0),2) FROM vendas v WHERE v.sessao_id=$ID_CENTRAL;" 2>/dev/null)"
+
+  limpa_sess
   php "$SCR/cfg.php" PDV_ROLE= PDV_SERVIDOR_HOST= >/dev/null 2>&1
 fi
 

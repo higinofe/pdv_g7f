@@ -111,10 +111,21 @@ class OutboxSync
                 $stmtPag->execute([$vl['id']]);
                 $pagamentos = $stmtPag->fetchAll();
 
+                // Resolve a sessão ANTES de abrir a transação da venda: a criação
+                // da sessão no central é uma operação própria e não deve ser
+                // desfeita se a venda falhar (as próximas vendas da mesma sessão
+                // vão reaproveitá-la).
+                $sessaoCentralId = self::resolverSessaoNoCentral(
+                    $local,
+                    $servidor,
+                    isset($vl['sessao_id']) ? (int) $vl['sessao_id'] : null
+                );
+
                 $servidor->beginTransaction();
                 try {
-                    // Insere venda no servidor — sem sessao_id (não dá pra
-                    // reconciliar a sessão do outage) e sem o id local.
+                    // sessao_id agora é RESOLVIDO em vez de ir NULL: sem isso a
+                    // venda da contingência não entrava em nenhum fechamento — o
+                    // dinheiro ficava na gaveta e o caixa acusava sobra.
                     // enviado_erp É COPIADO: se o terminal já mandou essa venda
                     // pra API durante a queda, a linha chega ao central já
                     // marcada e o cron dele NÃO reenvia. É assim que se evita
@@ -136,10 +147,11 @@ class OutboxSync
                              valor_recebido, valor_troco, status,
                              enviado_erp, enviado_central, uuid,
                              tentativas_envio, ultimo_erro, criado_em, atualizado_em)
-                         VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)'
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)'
                     );
                     $ins->execute([
                         $vl['operador_id'], $vl['pdv_id'], $vl['pdv_nome'] ?? null,
+                        $sessaoCentralId,
                         $vl['numero_pedido_erp'],
                         $vl['forma_pagamento'], $vl['valor_total'], $vl['valor_desconto'],
                         $vl['valor_recebido'], $vl['valor_troco'], $vl['status'],
@@ -213,6 +225,104 @@ class OutboxSync
             'erros'    => $erros,
             'mensagem' => $msg,
         ];
+    }
+
+    /**
+     * Descobre (ou cria) no central a sessão correspondente à sessão LOCAL da
+     * venda. Devolve o id no central, ou null quando a venda não tem sessão.
+     *
+     * É aqui que as duas metades da solução de contingência se encontram:
+     *
+     *   ESPELHO — a sessão nasceu no central e foi espelhada no local enquanto
+     *   havia conexão. `sessao_central_id` já está preenchido: só devolve. As
+     *   vendas da queda entram na MESMA sessão de antes dela, o fechamento é
+     *   único e o dinheiro bate sem remapeamento.
+     *
+     *   SESSÃO LOCAL — o central caiu antes de o caixa abrir, então não havia o
+     *   que espelhar e o operador abriu caixa localmente. A sessão é replicada
+     *   no central agora, PRESERVANDO O STATUS: se ainda está aberta, vai como
+     *   aberta e passa a ser a sessão corrente do PDV — o operador segue no
+     *   mesmo caixa. O `sessao_central_id` gravado converte a linha local em
+     *   espelho, e daí pra frente o fluxo é idêntico ao primeiro caso.
+     *
+     * Idempotente: o `sessao_central_id` gravado faz as vendas seguintes da
+     * mesma sessão reaproveitarem o id em vez de criar sessão duplicada.
+     */
+    private static function resolverSessaoNoCentral(PDO $local, PDO $servidor, ?int $sessaoLocalId): ?int
+    {
+        if ($sessaoLocalId === null || $sessaoLocalId <= 0) {
+            return null;
+        }
+
+        $stmt = $local->prepare('SELECT * FROM sessoes_caixa WHERE id = ? LIMIT 1');
+        $stmt->execute([$sessaoLocalId]);
+        $s = $stmt->fetch();
+        if (!$s) {
+            return null;
+        }
+        if (!empty($s['sessao_central_id'])) {
+            return (int) $s['sessao_central_id'];
+        }
+
+        // Replica a sessão. Copia também o estado de envio do fechamento ao ERP:
+        // se o terminal já fechou e transmitiu durante a queda (ele pode ter
+        // internet mesmo sem o central), o central precisa saber para não
+        // reenviar o mesmo fechamento.
+        $colunas = 'pdv_id, pdv_nome, operador_id, operador_fechamento_id, valor_abertura,
+                    valor_fechamento, valor_informado, diferenca, observacao,
+                    aberto_em, fechado_em, status, dados_fechamento,
+                    enviado_erp_em, numero_fechamento_erp';
+        $valores = [
+            $s['pdv_id'], $s['pdv_nome'] ?? null, $s['operador_id'],
+            $s['operador_fechamento_id'] ?? null, $s['valor_abertura'],
+            $s['valor_fechamento'] ?? null, $s['valor_informado'] ?? null,
+            $s['diferenca'] ?? null, $s['observacao'] ?? null,
+            $s['aberto_em'], $s['fechado_em'] ?? null, $s['status'],
+            $s['dados_fechamento'] ?? null,
+            $s['enviado_erp_em'] ?? null, $s['numero_fechamento_erp'] ?? null,
+        ];
+        $sql = "INSERT INTO sessoes_caixa ({$colunas})
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+        try {
+            $servidor->prepare($sql)->execute($valores);
+            $novoId = (int) $servidor->lastInsertId();
+        } catch (\PDOException $e) {
+            // Só um motivo esperado: o central já tem sessão ABERTA para este PDV
+            // e o índice único rejeitou (alguém abriu caixa lá durante a queda).
+            // Replicar como fechada preserva as vendas e o dinheiro; o supervisor
+            // fica com duas sessões no dia e um alerta explicando por quê.
+            if (!self::violouSessaoAberta($e)) {
+                throw $e;
+            }
+            $valores[11] = 'fechada'; // status
+            if (empty($valores[10])) {
+                $valores[10] = Database::now(); // fechado_em
+            }
+            $servidor->prepare($sql)->execute($valores);
+            $novoId = (int) $servidor->lastInsertId();
+
+            Logger::alerta('Sessão de contingência replicada como FECHADA', [
+                'sessao_local_id'   => $sessaoLocalId,
+                'sessao_central_id' => $novoId,
+                'motivo'            => 'o central já tinha caixa aberto para este PDV',
+                'acao'              => 'confira os dois fechamentos do dia neste PDV',
+            ]);
+        }
+
+        $local->prepare('UPDATE sessoes_caixa SET sessao_central_id = ? WHERE id = ?')
+              ->execute([$novoId, $sessaoLocalId]);
+
+        return $novoId;
+    }
+
+    /** A exceção é violação do "uma sessão aberta por PDV"? */
+    private static function violouSessaoAberta(\PDOException $e): bool
+    {
+        $msg = strtolower($e->getMessage());
+        return str_contains($msg, 'uniq_sessao_aberta_por_pdv')
+            || (str_contains($msg, 'sessoes_caixa') && str_contains($msg, 'unique'))
+            || str_contains($msg, 'duplicate entry');
     }
 
     /** Modo do banco permite ter pendentes drenáveis? */

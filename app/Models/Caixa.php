@@ -2,6 +2,7 @@
 namespace App\Models;
 
 use App\Helpers\Database;
+use App\Helpers\Logger;
 
 /**
  * Sessão de caixa (abertura/fechamento) e movimentos manuais (sangria/reforço).
@@ -20,7 +21,95 @@ class Caixa
         );
         $stmt->execute([$pdvId, 'aberta']);
         $row = $stmt->fetch();
+
+        // Terminal online: mantém um espelho da sessão no SQLite local, para que
+        // uma queda do central no meio do turno não deixe o operador sem caixa
+        // aberto. É de propósito que isto viva aqui: sessaoAberta() é chamada no
+        // polling de status, na venda, no movimento e no fechamento, então o
+        // espelho fica fresco sem precisar de rotina própria.
+        if ($row && Database::modo() === Database::MODO_CLIENTE_ONLINE) {
+            self::espelharSessao($row);
+        }
+
         return $row ?: null;
+    }
+
+    /**
+     * Copia a sessão aberta do central para o SQLite local.
+     *
+     * O espelho recebe id LOCAL próprio e guarda o id do central em
+     * `sessao_central_id`. Espelhar com o mesmo id sobrescreveria sessões locais
+     * legítimas — os autoincrementais dos dois bancos colidem (medido: local
+     * 1..13, central 1..1) e um PDV que já operou em standalone tem histórico
+     * real nessa faixa. Quem traduz na volta é o OutboxSync.
+     *
+     * Silencioso por natureza: falhar em espelhar não pode derrubar uma venda.
+     * O custo de não ter espelho é voltar ao comportamento antigo (409 na queda).
+     */
+    private static function espelharSessao(array $sessao): void
+    {
+        try {
+            $local = Database::pdoLocal();
+            $centralId = (int) $sessao['id'];
+
+            $stmt = $local->prepare('SELECT id FROM sessoes_caixa WHERE sessao_central_id = ? LIMIT 1');
+            $stmt->execute([$centralId]);
+            $idEspelho = $stmt->fetchColumn();
+
+            if ($idEspelho !== false) {
+                // Já existe: só atualiza o que pode ter mudado.
+                $local->prepare(
+                    'UPDATE sessoes_caixa
+                        SET valor_abertura = ?, observacao = ?, operador_id = ?, aberto_em = ?
+                      WHERE id = ?'
+                )->execute([
+                    $sessao['valor_abertura'],
+                    $sessao['observacao'],
+                    $sessao['operador_id'],
+                    $sessao['aberto_em'],
+                    (int) $idEspelho,
+                ]);
+                return;
+            }
+
+            // Não pode haver DUAS sessões abertas para o mesmo PDV no local — o
+            // índice único rejeitaria. Se existe uma aberta que não é espelho
+            // desta, é caixa local não fechado (tipicamente resquício de operação
+            // standalone) e precisa de intervenção humana: não dá para adivinhar
+            // qual das duas é a verdadeira.
+            $stmt = $local->prepare(
+                "SELECT id FROM sessoes_caixa
+                  WHERE pdv_id = ? AND status = 'aberta' AND COALESCE(sessao_central_id,0) <> ?
+                  LIMIT 1"
+            );
+            $stmt->execute([$sessao['pdv_id'], $centralId]);
+            if (($conflito = $stmt->fetchColumn()) !== false) {
+                Logger::alerta('Espelho de sessão não criado: há caixa local aberto conflitante', [
+                    'sessao_local_id'   => (int) $conflito,
+                    'sessao_central_id' => $centralId,
+                    'pdv_id'            => $sessao['pdv_id'],
+                    'acao'              => 'feche o caixa local pendente para habilitar a contingência',
+                ]);
+                return;
+            }
+
+            $local->prepare(
+                "INSERT INTO sessoes_caixa
+                    (pdv_id, pdv_nome, sessao_central_id, operador_id, valor_abertura,
+                     observacao, aberto_em, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 'aberta')"
+            )->execute([
+                $sessao['pdv_id'],
+                $sessao['pdv_nome'] ?? null,
+                $centralId,
+                $sessao['operador_id'],
+                $sessao['valor_abertura'],
+                $sessao['observacao'],
+                $sessao['aberto_em'],
+            ]);
+        } catch (\Throwable $e) {
+            Logger::alerta('Falha ao espelhar sessão de caixa', ['erro' => $e->getMessage()]);
+        }
     }
 
     public static function porId(int $id): ?array

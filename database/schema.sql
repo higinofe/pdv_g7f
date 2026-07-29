@@ -41,6 +41,21 @@ CREATE TABLE IF NOT EXISTS sessoes_caixa (
     -- fechamento repassado pelo central levava o nome do CENTRAL, não o do
     -- terminal que operou o caixa.
     pdv_nome              TEXT,
+    -- Id desta MESMA sessão no banco central. Preenchido só no SQLite local,
+    -- em duas situações:
+    --
+    --   ESPELHO: enquanto o terminal está online, a sessão aberta no central é
+    --   espelhada aqui. Se o central cair, sessaoAberta() encontra o espelho e o
+    --   operador continua vendendo na MESMA sessão, sem precisar abrir caixa —
+    --   antes disso ele tomava 409 "Não há caixa aberto" durante a queda.
+    --
+    --   PÓS-DRENAGEM: sessão criada em contingência (sem nada para espelhar)
+    --   recebe aqui o id que ganhou no central quando foi replicada.
+    --
+    -- Existe porque os ids autoincrementais dos dois bancos COLIDEM: espelhar
+    -- com o mesmo id sobrescreveria sessões locais legítimas de um PDV que já
+    -- operou em standalone. A drenagem traduz sessao_id -> sessao_central_id.
+    sessao_central_id     INTEGER,
     operador_id           INTEGER NOT NULL,                   -- quem abriu
     operador_fechamento_id INTEGER,                            -- quem fechou (pode ser outro)
     valor_abertura        REAL NOT NULL DEFAULT 0,
@@ -65,6 +80,7 @@ CREATE TABLE IF NOT EXISTS sessoes_caixa (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sessoes_status ON sessoes_caixa (pdv_id, status);
+CREATE INDEX IF NOT EXISTS idx_sessoes_central ON sessoes_caixa (sessao_central_id);
 
 -- Configurações persistentes do PDV (chave/valor). Usada hoje só para o hash
 -- da senha de admin (autorização de ações sensíveis). Mantida genérica

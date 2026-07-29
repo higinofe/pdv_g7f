@@ -58,6 +58,11 @@ CREATE TABLE IF NOT EXISTS sessoes_caixa (
     pdv_id                VARCHAR(64) NOT NULL,
     -- Nome ERP do PDV da sessão (ver vendas.pdv_nome).
     pdv_nome              VARCHAR(120) DEFAULT NULL,
+    -- Ponteiro para o id desta sessão no central. Só é usado no SQLite local
+    -- (espelho da sessão aberta / rastro da sessão replicada) — no central fica
+    -- sempre NULL. Coluna existe aqui para os dois schemas não divergirem.
+    -- Ver comentário longo em schema.sql.
+    sessao_central_id     INT DEFAULT NULL,
     operador_id           INT NOT NULL,
     operador_fechamento_id INT DEFAULT NULL,
     valor_abertura        DECIMAL(14,2) NOT NULL DEFAULT 0,

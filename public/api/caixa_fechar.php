@@ -2,6 +2,7 @@
 require __DIR__ . '/../../app/bootstrap.php';
 
 use App\Helpers\Auth;
+use App\Helpers\Database;
 use App\Helpers\Env;
 use App\Helpers\Logger;
 use App\Helpers\Response;
@@ -17,6 +18,26 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 $pdvId  = (string) Env::get('PDV_ID', '001');
 $sessao = Caixa::sessaoAberta($pdvId);
 if (!$sessao) Response::erro('Não há caixa aberto para fechar');
+
+// Sessão ESPELHADA (nasceu no central) sendo fechada com o central fora do ar:
+// os totais sairiam errados. As vendas de antes da queda estão no central e as
+// da queda estão no SQLite local, e Caixa::totais() só vê um dos dois lados —
+// o fechamento acusaria diferença falsa e o ERP receberia valor subnotificado.
+//
+// Vender continua liberado (é o ponto do espelho); só FECHAR espera. Sessão
+// criada inteiramente em contingência (sem sessao_central_id) não tem esse
+// problema: todos os dados dela são locais, e pode fechar normalmente.
+if (Database::modo() === Database::MODO_CLIENTE_OFFLINE
+    && !empty($sessao['sessao_central_id'])) {
+    Response::erro(
+        'Este caixa foi aberto no PDV central, que está fora do ar agora. '
+        . 'Fechá-lo neste momento calcularia os totais só com as vendas feitas '
+        . 'durante a queda, acusando diferença que não existe. '
+        . 'Continue vendendo normalmente e feche o caixa quando o central voltar.',
+        409,
+        ['aguardando_central' => true]
+    );
+}
 
 $dados      = json_decode(file_get_contents('php://input'), true) ?? [];
 $informado  = isset($dados['valor_informado']) ? (float) $dados['valor_informado'] : null;

@@ -110,6 +110,39 @@ as 200 seguem — sem ação por venda. Salvar configuração libera a pausa na 
 
 Rejeitadas são recuperáveis por `POST /api/vendas_rejeitadas.php`.
 
+## 6b. Sessão de caixa na contingência
+
+Quando o central cai, `sessaoAberta()` passa a ler o SQLite local. Antes isso deixava o
+operador **sem caixa aberto** (HTTP 409, não conseguia vender), e as vendas da queda voltavam
+com `sessao_id = NULL` — fora de qualquer fechamento, com o dinheiro na gaveta e o caixa
+acusando sobra.
+
+**Solução: espelho.** Enquanto online, `sessaoAberta()` copia a sessão do central para o
+SQLite local. O espelho tem id local próprio e guarda o id do central em `sessao_central_id`:
+
+```
+central:  sessoes_caixa id=5
+local:    sessoes_caixa id=15, sessao_central_id=5   ← espelho
+venda na queda → sessao_id=15 (local)
+drenagem → traduz 15 → 5 → venda entra na MESMA sessão
+```
+
+Espelhar com o **mesmo id** não funcionaria: os autoincrementais dos dois bancos colidem
+(medido: local 1..13, central 1..1) e sobrescreveria sessão local legítima de um PDV que já
+operou em standalone.
+
+**Sessão criada durante a queda** (central caiu antes de abrir o caixa) não tem espelho. Nesse
+caso o `OutboxSync` replica a sessão no central **preservando o status**: se ainda está aberta,
+vai como aberta e passa a ser a sessão corrente — o operador segue no mesmo caixa. Se o central
+já tiver caixa aberto para aquele PDV, o índice único rejeita e a sessão entra como `fechada`,
+com alerta em log explicando por quê.
+
+**Fechar o caixa é bloqueado durante a queda** quando a sessão é espelhada, e só nesse caso:
+as vendas de antes da queda estão no central e as da queda estão no local, então
+`Caixa::totais()` veria só metade e acusaria diferença falsa. Vender continua liberado — só
+fechar espera. Sessão inteiramente local pode fechar normalmente, porque todos os dados dela
+estão do mesmo lado.
+
 ## 7. Contingência
 
 Quando o central não responde, o PDV grava uma **marca de offline** no SQLite local (TTL 30 s,
