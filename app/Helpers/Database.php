@@ -34,6 +34,22 @@ class Database
     public const MODO_CLIENTE_OFFLINE = 'cliente_offline';
 
     /**
+     * Versão do schema. **INCREMENTE** ao mudar `database/schema*.sql`,
+     * `aplicarMigracoes()`, `aplicarSeeds()` ou `aplicarBackfills()`.
+     *
+     * Cada banco (o SQLite local e o MariaDB central) grava a versão que já
+     * aplicou em `configuracoes.schema_versao`. Enquanto a gravada for igual a
+     * esta, o boot pula schema/migrações/seeds inteiros — antes disso o PDV
+     * reexecutava tudo em CADA request (~215 ms, dos quais ~166 ms eram dois
+     * bcrypt de seed que o INSERT IGNORE descartava).
+     *
+     * Esquecer de incrementar faz a mudança de schema não chegar aos bancos já
+     * instalados. É o único ponto de manutenção manual desse mecanismo.
+     */
+    private const SCHEMA_VERSAO = '7';
+    private const CHAVE_SCHEMA_VERSAO = 'schema_versao';
+
+    /**
      * Conexão principal de runtime — usada por todos os Models.
      * Inicializa idempotentemente:
      *   1. Resolve a config (role, hosts, paths).
@@ -273,17 +289,54 @@ class Database
         }
     }
 
+    /**
+     * O banco já está na versão de schema desta build?
+     *
+     * Custa duas queries baratas — é o que substitui a reexecução completa de
+     * schema+migrações+seeds a cada request. Qualquer falha aqui responde
+     * "não", então o pior caso é reaplicar (tudo é idempotente), nunca deixar
+     * de aplicar.
+     */
+    private static function schemaAtualizado(PDO $pdo): bool
+    {
+        if (!self::tabelaExiste($pdo, 'configuracoes')) {
+            return false;
+        }
+        try {
+            $stmt = $pdo->prepare('SELECT valor FROM configuracoes WHERE chave = ?');
+            $stmt->execute([self::CHAVE_SCHEMA_VERSAO]);
+            return (string) $stmt->fetchColumn() === self::SCHEMA_VERSAO;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /** Grava no próprio banco a versão de schema aplicada. */
+    private static function marcarSchemaAtualizado(PDO $pdo): void
+    {
+        // REPLACE INTO funciona igual nos dois dialetos (mesmo idioma de Configuracao::set).
+        $pdo->prepare('REPLACE INTO configuracoes (chave, valor, atualizado_em) VALUES (?, ?, ?)')
+            ->execute([self::CHAVE_SCHEMA_VERSAO, self::SCHEMA_VERSAO, self::now()]);
+    }
+
     private static function inicializarSqlite(PDO $pdo): void
     {
-        self::aplicarMigracoesSqlite($pdo);
+        if (self::schemaAtualizado($pdo)) {
+            return;
+        }
         $sql = file_get_contents(__DIR__ . '/../../database/schema.sql');
         $pdo->exec($sql);
+        self::aplicarMigracoes($pdo);
         self::aplicarSeeds($pdo);
         self::aplicarBackfills($pdo);
+        self::marcarSchemaAtualizado($pdo);
     }
 
     private static function inicializarMysql(PDO $pdo): void
     {
+        if (self::schemaAtualizado($pdo)) {
+            return;
+        }
         // Aplica o schema completo (idempotente — todos os CREATE têm IF NOT EXISTS).
         $sql = file_get_contents(__DIR__ . '/../../database/schema.mysql.sql');
         // Executa em lote via multi-statement (mais simples que parsear; o
@@ -293,7 +346,12 @@ class Database
             if ($trim === '') continue;
             $pdo->exec($trim);
         }
+        // CREATE TABLE IF NOT EXISTS não altera tabela que já existe, então um
+        // MariaDB instalado por uma versão anterior nunca receberia coluna nova.
+        // As migrações abaixo são o que fecha esse buraco.
+        self::aplicarMigracoes($pdo);
         self::aplicarSeeds($pdo);
+        self::marcarSchemaAtualizado($pdo);
     }
 
     /**
@@ -364,44 +422,121 @@ class Database
         }
     }
 
-    /** Migrações SQLite — só rodam quando o banco primário é SQLite. */
-    private static function aplicarMigracoesSqlite(PDO $pdo): void
+    /**
+     * Migrações de coluna — rodam nos DOIS dialetos.
+     *
+     * Só adiciona o que falta (guardado por colunaExiste), então é idempotente
+     * e serve tanto pro SQLite local quanto pro MariaDB central. Os tipos saem
+     * de tipoSql() justamente pra que uma coluna migrada fique idêntica à que o
+     * `schema.mysql.sql` criaria num banco novo — banco migrado e banco novo
+     * não podem divergir.
+     */
+    private static function aplicarMigracoes(PDO $pdo): void
     {
-        if (self::tabelaExiste($pdo, 'operadores') && !self::colunaExiste($pdo, 'operadores', 'perfil')) {
-            $pdo->exec("ALTER TABLE operadores ADD COLUMN perfil TEXT NOT NULL DEFAULT 'operador'");
+        if (self::garantirColuna($pdo, 'operadores', 'perfil', 'varchar:20', "NOT NULL DEFAULT 'operador'")) {
             $pdo->exec("UPDATE operadores SET perfil = 'admin' WHERE usuario = 'admin'");
         }
-        if (self::tabelaExiste($pdo, 'vendas') && !self::colunaExiste($pdo, 'vendas', 'sessao_id')) {
-            $pdo->exec('ALTER TABLE vendas ADD COLUMN sessao_id INTEGER');
+        if (self::garantirColuna($pdo, 'operadores', 'email', 'varchar:180')) {
+            self::garantirIndice($pdo, 'operadores', 'idx_operadores_email', 'email');
         }
-        if (self::tabelaExiste($pdo, 'operadores') && !self::colunaExiste($pdo, 'operadores', 'email')) {
-            $pdo->exec('ALTER TABLE operadores ADD COLUMN email TEXT');
-            $pdo->exec('CREATE INDEX IF NOT EXISTS idx_operadores_email ON operadores (email)');
+        if (self::garantirColuna($pdo, 'operadores', 'erp_id', 'inteiro')) {
+            self::garantirIndice($pdo, 'operadores', 'idx_operadores_erp_id', 'erp_id');
         }
-        if (self::tabelaExiste($pdo, 'operadores') && !self::colunaExiste($pdo, 'operadores', 'erp_id')) {
-            $pdo->exec('ALTER TABLE operadores ADD COLUMN erp_id INTEGER');
-            $pdo->exec('CREATE INDEX IF NOT EXISTS idx_operadores_erp_id ON operadores (erp_id)');
+        if (self::garantirColuna($pdo, 'produtos', 'erp_id', 'inteiro')) {
+            self::garantirIndice($pdo, 'produtos', 'idx_produtos_erp_id', 'erp_id');
         }
-        if (self::tabelaExiste($pdo, 'produtos') && !self::colunaExiste($pdo, 'produtos', 'erp_id')) {
-            $pdo->exec('ALTER TABLE produtos ADD COLUMN erp_id INTEGER');
-            $pdo->exec('CREATE INDEX IF NOT EXISTS idx_produtos_erp_id ON produtos (erp_id)');
+
+        self::garantirColuna($pdo, 'vendas',      'sessao_id',      'inteiro');
+        self::garantirColuna($pdo, 'venda_itens', 'produto_erp_id', 'inteiro');
+
+        self::garantirColuna($pdo, 'sessoes_caixa', 'operador_fechamento_id', 'inteiro');
+        self::garantirColuna($pdo, 'sessoes_caixa', 'dados_fechamento',       'json');
+        self::garantirColuna($pdo, 'sessoes_caixa', 'enviado_erp_em',         'datahora');
+        self::garantirColuna($pdo, 'sessoes_caixa', 'numero_fechamento_erp',  'varchar:60');
+        self::garantirColuna($pdo, 'sessoes_caixa', 'tentativas_envio',       'inteiro', 'NOT NULL DEFAULT 0');
+        self::garantirColuna($pdo, 'sessoes_caixa', 'ultimo_erro_envio',      'texto');
+    }
+
+    /**
+     * Traduz um tipo lógico para o SQL do dialeto atual.
+     * Os alvos MySQL espelham exatamente `database/schema.mysql.sql`.
+     */
+    private static function tipoSql(PDO $pdo, string $tipoLogico): string
+    {
+        $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+
+        if (str_starts_with($tipoLogico, 'varchar:')) {
+            $n = (int) substr($tipoLogico, strlen('varchar:'));
+            return $mysql ? "VARCHAR({$n})" : 'TEXT';
         }
-        if (self::tabelaExiste($pdo, 'venda_itens') && !self::colunaExiste($pdo, 'venda_itens', 'produto_erp_id')) {
-            $pdo->exec('ALTER TABLE venda_itens ADD COLUMN produto_erp_id INTEGER');
+
+        return match ($tipoLogico) {
+            'texto'    => 'TEXT',
+            'json'     => $mysql ? 'LONGTEXT' : 'TEXT',
+            'inteiro'  => $mysql ? 'INT'      : 'INTEGER',
+            'datahora' => $mysql ? 'DATETIME' : 'TEXT',
+            default    => throw new \InvalidArgumentException("Tipo lógico desconhecido: {$tipoLogico}"),
+        };
+    }
+
+    /**
+     * Adiciona a coluna se a tabela existir e a coluna não.
+     * Devolve true só quando REALMENTE criou — o caller usa isso pra decidir se
+     * precisa de backfill/índice associado.
+     */
+    private static function garantirColuna(
+        PDO $pdo,
+        string $tabela,
+        string $coluna,
+        string $tipoLogico,
+        string $extra = ''
+    ): bool {
+        if (!self::tabelaExiste($pdo, $tabela))          return false;
+        if (self::colunaExiste($pdo, $tabela, $coluna))  return false;
+
+        $sql = trim(sprintf(
+            'ALTER TABLE %s ADD COLUMN %s %s %s',
+            $tabela, $coluna, self::tipoSql($pdo, $tipoLogico), $extra
+        ));
+
+        try {
+            $pdo->exec($sql);
+            return true;
+        } catch (PDOException $e) {
+            // Corrida entre workers do PHP-FPM no primeiro request após um
+            // deploy: outro processo pode ter criado a coluna entre o
+            // colunaExiste() e este ALTER. Se ela está lá, o objetivo foi
+            // atingido — só não fomos nós.
+            if (self::colunaExiste($pdo, $tabela, $coluna)) {
+                return false;
+            }
+            throw $e;
         }
-        if (self::tabelaExiste($pdo, 'sessoes_caixa')) {
-            if (!self::colunaExiste($pdo, 'sessoes_caixa', 'operador_fechamento_id'))
-                $pdo->exec('ALTER TABLE sessoes_caixa ADD COLUMN operador_fechamento_id INTEGER');
-            if (!self::colunaExiste($pdo, 'sessoes_caixa', 'dados_fechamento'))
-                $pdo->exec('ALTER TABLE sessoes_caixa ADD COLUMN dados_fechamento TEXT');
-            if (!self::colunaExiste($pdo, 'sessoes_caixa', 'enviado_erp_em'))
-                $pdo->exec('ALTER TABLE sessoes_caixa ADD COLUMN enviado_erp_em TEXT');
-            if (!self::colunaExiste($pdo, 'sessoes_caixa', 'numero_fechamento_erp'))
-                $pdo->exec('ALTER TABLE sessoes_caixa ADD COLUMN numero_fechamento_erp TEXT');
-            if (!self::colunaExiste($pdo, 'sessoes_caixa', 'tentativas_envio'))
-                $pdo->exec('ALTER TABLE sessoes_caixa ADD COLUMN tentativas_envio INTEGER NOT NULL DEFAULT 0');
-            if (!self::colunaExiste($pdo, 'sessoes_caixa', 'ultimo_erro_envio'))
-                $pdo->exec('ALTER TABLE sessoes_caixa ADD COLUMN ultimo_erro_envio TEXT');
+    }
+
+    /** Cria índice se não existir (MySQL não tem CREATE INDEX IF NOT EXISTS). */
+    private static function garantirIndice(PDO $pdo, string $tabela, string $indice, string $colunas): void
+    {
+        if (!self::tabelaExiste($pdo, $tabela)) return;
+
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') {
+            $pdo->exec("CREATE INDEX IF NOT EXISTS {$indice} ON {$tabela} ({$colunas})");
+            return;
+        }
+
+        $stmt = $pdo->prepare(
+            'SELECT 1 FROM information_schema.statistics
+              WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ? LIMIT 1'
+        );
+        $stmt->execute([$tabela, $indice]);
+        if ($stmt->fetchColumn()) return;
+
+        try {
+            $pdo->exec("CREATE INDEX {$indice} ON {$tabela} ({$colunas})");
+        } catch (PDOException $e) {
+            // Mesma corrida do garantirColuna().
+            $stmt->execute([$tabela, $indice]);
+            if (!$stmt->fetchColumn()) throw $e;
         }
     }
 
@@ -442,12 +577,23 @@ class Database
     /** Cria operador admin padrão e produtos de teste se o banco estiver vazio. */
     private static function aplicarSeeds(PDO $pdo): void
     {
-        $stmt = $pdo->prepare(
+        // Confere ANTES de hashear: password_hash com BCRYPT custa ~80 ms cada,
+        // e o INSERT IGNORE jogaria o resultado fora quando o operador já
+        // existe. Era metade do custo de boot do PDV.
+        $existe = $pdo->prepare('SELECT 1 FROM operadores WHERE usuario = ? LIMIT 1');
+        $inserir = $pdo->prepare(
             self::insertIgnoreFor($pdo) . ' INTO operadores (usuario, senha_hash, nome, perfil, ativo)
              VALUES (?, ?, ?, ?, 1)'
         );
-        $stmt->execute(['admin',  password_hash('4578', PASSWORD_BCRYPT), 'Administrador',     'admin']);
-        $stmt->execute(['caixa1', password_hash('1234', PASSWORD_BCRYPT), 'Operador Caixa 1',  'operador']);
+        $padrao = [
+            ['admin',  '4578', 'Administrador',    'admin'],
+            ['caixa1', '1234', 'Operador Caixa 1', 'operador'],
+        ];
+        foreach ($padrao as [$usuario, $senha, $nome, $perfil]) {
+            $existe->execute([$usuario]);
+            if ($existe->fetchColumn()) continue;
+            $inserir->execute([$usuario, password_hash($senha, PASSWORD_BCRYPT), $nome, $perfil]);
+        }
 
         $qtdProd = (int) $pdo->query('SELECT COUNT(*) FROM produtos')->fetchColumn();
         if ($qtdProd === 0) {
