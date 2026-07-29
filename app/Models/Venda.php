@@ -49,16 +49,27 @@ class Venda
         $pdo = Database::pdo();
         $pdo->beginTransaction();
         try {
+            // enviado_central=0 SÓ quando a venda está sendo gravada no SQLite
+            // local por causa de uma queda do central — é o único caso em que
+            // existe uma cópia a replicar depois. Nos outros modos a linha já
+            // nasce onde deve ficar (standalone: o local É o oficial;
+            // servidor/cliente_online: escrevemos direto no central).
+            $precisaDrenar = Database::modo() === Database::MODO_CLIENTE_OFFLINE ? 0 : 1;
+
             $stmt = $pdo->prepare(
                 'INSERT INTO vendas
-                    (operador_id, pdv_id, sessao_id, forma_pagamento, valor_total, valor_desconto,
-                     valor_recebido, valor_troco, status)
+                    (operador_id, pdv_id, pdv_nome, sessao_id, forma_pagamento, valor_total,
+                     valor_desconto, valor_recebido, valor_troco, status,
+                     enviado_erp, enviado_central)
                  VALUES
-                    (:operador_id, :pdv_id, :sessao_id, :forma, :total, :desc, :recebido, :troco, :status)'
+                    (:operador_id, :pdv_id, :pdv_nome, :sessao_id, :forma, :total,
+                     :desc, :recebido, :troco, :status,
+                     0, :enviado_central)'
             );
             $stmt->execute([
                 ':operador_id' => $cabecalho['operador_id'] ?? null,
                 ':pdv_id'      => $cabecalho['pdv_id'] ?? null,
+                ':pdv_nome'    => $cabecalho['pdv_nome'] ?? null,
                 ':sessao_id'   => $cabecalho['sessao_id'] ?? null,
                 ':forma'       => $formaConsolidada,
                 ':total'       => $valorTotal,
@@ -66,6 +77,7 @@ class Venda
                 ':recebido'    => $valorRecebido,
                 ':troco'       => $valorTroco,
                 ':status'      => $cabecalho['status'] ?? 'pendente',
+                ':enviado_central' => $precisaDrenar,
             ]);
             $vendaId = (int) $pdo->lastInsertId();
 
@@ -171,15 +183,25 @@ class Venda
 
     public static function atualizarStatus(int $id, string $status, ?string $numeroPedidoErp = null): void
     {
-        $pdo  = Database::pdo();
-        $stmt = $pdo->prepare(
-            "UPDATE vendas
-             SET status = :status,
-                 numero_pedido_erp = COALESCE(:num, numero_pedido_erp),
-                 atualizado_em = :now
-             WHERE id = :id"
-        );
-        $stmt->execute([
+        // 'finalizada'/'cupom_transmitido' só são atingidos depois que a API
+        // confirmou, então marcam enviado_erp — que é o que impede o reenvio.
+        // Mantemos `status` atualizado porque a UI e os relatórios leem dele.
+        $confirmaErp = in_array($status, ['finalizada', 'cupom_transmitido'], true);
+
+        // A flag só é LIGADA, nunca desligada — daí montar o SET condicionalmente
+        // em vez de usar CASE. E não tente `CASE WHEN :param = 1`: execute()
+        // liga todo parâmetro como TEXT, e no SQLite '1' = 1 é FALSO (classes de
+        // armazenamento diferentes), então a condição nunca dispararia.
+        $sql = 'UPDATE vendas
+                   SET status = :status,
+                       numero_pedido_erp = COALESCE(:num, numero_pedido_erp),
+                       atualizado_em = :now';
+        if ($confirmaErp) {
+            $sql .= ', enviado_erp = 1';
+        }
+        $sql .= ' WHERE id = :id';
+
+        Database::pdo()->prepare($sql)->execute([
             ':status' => $status,
             ':num'    => $numeroPedidoErp,
             ':now'    => Database::now(),
@@ -187,11 +209,26 @@ class Venda
         ]);
     }
 
-    /** Vendas pendentes (offline) que precisam ser enviadas ao ERP. */
+    /**
+     * Vendas que ainda precisam ir para a API do ERP.
+     *
+     * Filtra por `enviado_erp = 0` e não por `status='pendente'`: os dois
+     * destinos (API e banco central) são independentes, e uma venda drenada de
+     * um terminal pode chegar ao central já com enviado_erp=1 — foi enviada
+     * pelo próprio terminal durante a queda. Só o flag sabe disso; o status,
+     * não.
+     *
+     * No PDV central este SELECT varre também as vendas dos terminais, porque
+     * lê da conexão primária (o banco compartilhado) — é o que faz a regra
+     * "só o central fala com a API" funcionar sem código de relay.
+     */
     public static function pendentes(): array
     {
         $stmt = Database::pdo()->query(
-            "SELECT * FROM vendas WHERE status = 'pendente' ORDER BY id"
+            "SELECT * FROM vendas
+              WHERE enviado_erp = 0
+                AND status <> 'cancelada'
+              ORDER BY id"
         );
         return $stmt->fetchAll();
     }

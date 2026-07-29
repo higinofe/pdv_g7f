@@ -36,11 +36,20 @@ class Caixa
         if (self::sessaoAberta($pdvId)) {
             throw new \RuntimeException('Já existe um caixa aberto para este PDV');
         }
+        // pdv_nome (nome ERP) fica na sessão para o fechamento poder ser
+        // repassado ao ERP atribuído ao terminal que operou o caixa, e não ao
+        // central que fez o envio.
         $stmt = Database::pdo()->prepare(
-            'INSERT INTO sessoes_caixa (pdv_id, operador_id, valor_abertura, observacao)
-             VALUES (?, ?, ?, ?)'
+            'INSERT INTO sessoes_caixa (pdv_id, pdv_nome, operador_id, valor_abertura, observacao)
+             VALUES (?, ?, ?, ?, ?)'
         );
-        $stmt->execute([$pdvId, $operadorId, $valorAbertura, $observacao]);
+        $stmt->execute([
+            $pdvId,
+            (string) \App\Helpers\Env::get('PDV_NOME', ''),
+            $operadorId,
+            $valorAbertura,
+            $observacao,
+        ]);
         return (int) Database::pdo()->lastInsertId();
     }
 
@@ -241,7 +250,12 @@ class Caixa
         return [
             'uuid'              => self::uuidPorSessao($sessaoId, (string) $sessao['pdv_id']),
             'pdv_id'            => $sessao['pdv_id'],
-            'pdv_nome'          => (string) \App\Helpers\Env::get('PDV_NOME', ''),
+            // Nome ERP da SESSÃO, não do PDV que está enviando: quando o
+            // central repassa o fechamento de um terminal, o Env local seria o
+            // nome errado. Cai no Env só para sessões antigas, sem a coluna.
+            'pdv_nome'          => (string) ($sessao['pdv_nome'] ?? '') !== ''
+                ? (string) $sessao['pdv_nome']
+                : (string) \App\Helpers\Env::get('PDV_NOME', ''),
             'sessao' => [
                 'id_local'              => (int) $sessao['id'],
                 'aberto_em'             => $sessao['aberto_em'],

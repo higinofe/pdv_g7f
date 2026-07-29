@@ -53,7 +53,7 @@ class VendaSync
             if (!$detalhe) continue;
 
             $payload = self::montarPayload($detalhe, $vendaId);
-            $resp = $erp->post($endpoint, $payload, ErpClient::queryOrigem($detalhe['pdv_id'] ?? null));
+            $resp = $erp->post($endpoint, $payload, ErpClient::queryOrigem($detalhe['pdv_nome'] ?? null, $detalhe['pdv_id'] ?? null));
 
             if ($resp['erro']) {
                 $falhas++;
@@ -117,7 +117,7 @@ class VendaSync
         $resp = $erp->post(
             $endpoint,
             self::montarPayload($detalhe, $vendaId),
-            ErpClient::queryOrigem($detalhe['pdv_id'] ?? null)
+            ErpClient::queryOrigem($detalhe['pdv_nome'] ?? null, $detalhe['pdv_id'] ?? null)
         );
 
         if ($resp['erro']) {

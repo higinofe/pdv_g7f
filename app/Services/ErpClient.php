@@ -53,13 +53,22 @@ class ErpClient
      * Origem local (ou desconhecida): devolve [] e segue valendo o PDV_NOME,
      * ou seja, nenhuma mudança de comportamento em standalone.
      */
-    public static function queryOrigem(?string $pdvOrigem): array
+    public static function queryOrigem(?string $pdvNome, ?string $pdvId = null): array
     {
-        $pdvOrigem = (string) ($pdvOrigem ?? '');
-        if ($pdvOrigem === '' || $pdvOrigem === (string) Env::get('PDV_ID', '')) {
+        // Caminho normal: a linha tem o nome ERP de quem originou.
+        $nome = trim((string) ($pdvNome ?? ''));
+        if ($nome !== '') {
+            return $nome === (string) Env::get('PDV_NOME', '') ? [] : ['pdv' => $nome];
+        }
+
+        // Linha gravada antes de `pdv_nome` existir: cai no pdv_id, que era o
+        // melhor disponível. Preserva a correção de atribuição para o legado —
+        // errar o nome é melhor que atribuir a venda ao PDV errado.
+        $id = trim((string) ($pdvId ?? ''));
+        if ($id === '' || $id === (string) Env::get('PDV_ID', '')) {
             return [];
         }
-        return ['pdv' => $pdvOrigem];
+        return ['pdv' => $id];
     }
 
     /**

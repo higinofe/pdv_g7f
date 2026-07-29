@@ -46,7 +46,7 @@ class Database
      * Esquecer de incrementar faz a mudança de schema não chegar aos bancos já
      * instalados. É o único ponto de manutenção manual desse mecanismo.
      */
-    private const SCHEMA_VERSAO = '7';
+    private const SCHEMA_VERSAO = '8';
     private const CHAVE_SCHEMA_VERSAO = 'schema_versao';
 
     /**
@@ -123,11 +123,25 @@ class Database
 
         $pdo = self::abrirMysql($cfg['mysql']);
         if ($pdo !== null) {
+            // Cliente NÃO aplica schema no central — DDL no banco compartilhado
+            // é responsabilidade de quem roda como servidor. Mas isso cria um
+            // risco de ordem de deploy: terminal atualizado + central antigo =
+            // "Unknown column" no meio da venda. Em vez de estourar no caixa,
+            // trata central desatualizado como indisponível: a venda continua
+            // sendo gravada localmente e drena quando o central for atualizado.
+            $incompat = self::centralIncompativel($pdo, $cfg['mysql']);
+            if ($incompat !== null) {
+                Logger::erro('PDV central com schema desatualizado', ['detalhe' => $incompat]);
+                self::marcarOffline(self::alvo($cfg['mysql']), $incompat);
+                self::$erroConexao = $incompat;
+                self::$primaria    = self::$local;
+                self::$modo        = self::MODO_CLIENTE_OFFLINE;
+                return self::$primaria;
+            }
+
             self::limparMarcaOffline();
             self::$primaria = $pdo;
             self::$modo     = self::MODO_CLIENTE_ONLINE;
-            // Cliente NÃO aplica schema no servidor — o servidor é quem cria
-            // estrutura. Só validamos que as tabelas estão lá.
             return self::$primaria;
         }
 
@@ -148,6 +162,32 @@ class Database
     // -----------------------------------------------------------------
     // Marca de "central offline" — persistida no SQLite local
     // -----------------------------------------------------------------
+
+    /**
+     * O banco do central é velho demais para este build?
+     * Devolve a mensagem pronta pro operador, ou null quando está tudo bem.
+     *
+     * Central MAIS NOVO é aceito: colunas extras não atrapalham as queries
+     * deste build. Só o central ATRASADO é problema, porque falta coluna que
+     * este código escreve.
+     */
+    private static function centralIncompativel(PDO $central, array $mysqlCfg): ?string
+    {
+        $versao = self::lerVersaoSchema($central);
+        if ($versao !== null && (int) $versao >= (int) self::SCHEMA_VERSAO) {
+            return null;
+        }
+
+        return sprintf(
+            'O PDV central (%s:%d) está com o banco na versão %s, e este PDV precisa da %s. '
+            . 'Atualize primeiro o PDV central — enquanto isso este caixa opera em contingência '
+            . 'local e as vendas são enviadas ao central assim que ele for atualizado.',
+            $mysqlCfg['host'],
+            $mysqlCfg['porta'],
+            $versao ?? 'anterior à v7',
+            self::SCHEMA_VERSAO
+        );
+    }
 
     /** Identifica o central visado — a marca de offline vale só para ele. */
     private static function alvo(array $mysqlCfg): string
@@ -428,15 +468,22 @@ class Database
      */
     private static function schemaAtualizado(PDO $pdo): bool
     {
+        return self::lerVersaoSchema($pdo) === self::SCHEMA_VERSAO;
+    }
+
+    /** Versão de schema gravada num banco, ou null se não houver (banco pré-v7). */
+    private static function lerVersaoSchema(PDO $pdo): ?string
+    {
         if (!self::tabelaExiste($pdo, 'configuracoes')) {
-            return false;
+            return null;
         }
         try {
             $stmt = $pdo->prepare('SELECT valor FROM configuracoes WHERE chave = ?');
             $stmt->execute([self::CHAVE_SCHEMA_VERSAO]);
-            return (string) $stmt->fetchColumn() === self::SCHEMA_VERSAO;
+            $valor = $stmt->fetchColumn();
+            return $valor === false ? null : (string) $valor;
         } catch (\Throwable $e) {
-            return false;
+            return null;
         }
     }
 
@@ -453,9 +500,21 @@ class Database
         if (self::schemaAtualizado($pdo)) {
             return;
         }
+        // ORDEM IMPORTA: migrações ANTES do schema.
+        //
+        // O schema.sql traz `CREATE INDEX IF NOT EXISTS` sobre colunas novas.
+        // Num banco que já existe, o `CREATE TABLE IF NOT EXISTS` não adiciona
+        // coluna nenhuma — então o índice tentaria referenciar uma coluna
+        // inexistente e o boot morreria com "no such column". Quem adiciona a
+        // coluna é aplicarMigracoes(), que por isso vem primeiro.
+        //
+        // Em banco novo a ordem é inofensiva: as migrações não acham tabela
+        // alguma e o schema cria tudo já completo.
+        self::aplicarMigracoes($pdo);
+
         $sql = file_get_contents(__DIR__ . '/../../database/schema.sql');
         $pdo->exec($sql);
-        self::aplicarMigracoes($pdo);
+
         self::aplicarSeeds($pdo);
         self::aplicarBackfills($pdo);
         self::marcarSchemaAtualizado($pdo);
@@ -466,6 +525,12 @@ class Database
         if (self::schemaAtualizado($pdo)) {
             return;
         }
+        // CREATE TABLE IF NOT EXISTS não altera tabela que já existe, então um
+        // MariaDB instalado por versão anterior nunca receberia coluna nova.
+        // As migrações são o que fecha esse buraco — e vêm ANTES do schema
+        // pelo mesmo motivo do SQLite (ver inicializarSqlite).
+        self::aplicarMigracoes($pdo);
+
         // Aplica o schema completo (idempotente — todos os CREATE têm IF NOT EXISTS).
         $sql = file_get_contents(__DIR__ . '/../../database/schema.mysql.sql');
         // Executa em lote via multi-statement (mais simples que parsear; o
@@ -475,11 +540,8 @@ class Database
             if ($trim === '') continue;
             $pdo->exec($trim);
         }
-        // CREATE TABLE IF NOT EXISTS não altera tabela que já existe, então um
-        // MariaDB instalado por uma versão anterior nunca receberia coluna nova.
-        // As migrações abaixo são o que fecha esse buraco.
-        self::aplicarMigracoes($pdo);
         self::aplicarSeeds($pdo);
+        self::aplicarBackfills($pdo);
         self::marcarSchemaAtualizado($pdo);
     }
 
@@ -534,11 +596,26 @@ class Database
 
     /**
      * Backfills: garante que dados antigos tenham as estruturas que a versão
-     * atual espera. Idempotente — só preenche o que falta. Roda só em SQLite
-     * (servidor MariaDB sempre nasce com schema novo, sem dados legacy).
+     * atual espera. Idempotente — só preenche o que falta.
+     *
+     * Roda nos DOIS dialetos: um MariaDB central instalado pela v6 já tem
+     * vendas gravadas, então precisa dos mesmos backfills que o SQLite.
      */
     private static function aplicarBackfills(PDO $pdo): void
     {
+        // v7 Fase 4: deriva enviado_erp do status para as vendas que já
+        // existiam. 'finalizada'/'cupom_transmitido' só são atingidos depois
+        // que o ERP confirmou, então equivalem a enviado_erp=1. Sem isso, toda
+        // venda antiga seria reenviada ao ERP no primeiro cron pós-deploy.
+        if (self::colunaExiste($pdo, 'vendas', 'enviado_erp')) {
+            $pdo->exec(
+                "UPDATE vendas
+                    SET enviado_erp = 1
+                  WHERE enviado_erp = 0
+                    AND status IN ('finalizada', 'cupom_transmitido')"
+            );
+        }
+
         if (self::tabelaExiste($pdo, 'venda_pagamentos') && self::tabelaExiste($pdo, 'vendas')) {
             $pdo->exec(
                 "INSERT INTO venda_pagamentos (venda_id, forma, valor, ordem)
@@ -578,6 +655,18 @@ class Database
         self::garantirColuna($pdo, 'vendas',      'sessao_id',      'inteiro');
         self::garantirColuna($pdo, 'venda_itens', 'produto_erp_id', 'inteiro');
 
+        // v7 Fase 4 — destinos independentes (ERP e banco central) e nome ERP
+        // da origem. Os índices acompanham porque pendentes()/drenagem filtram
+        // por essas flags.
+        if (self::garantirColuna($pdo, 'vendas', 'enviado_erp', 'bool', 'NOT NULL DEFAULT 0')) {
+            self::garantirIndice($pdo, 'vendas', 'idx_vendas_env_erp', 'enviado_erp');
+        }
+        if (self::garantirColuna($pdo, 'vendas', 'enviado_central', 'bool', 'NOT NULL DEFAULT 1')) {
+            self::garantirIndice($pdo, 'vendas', 'idx_vendas_env_central', 'enviado_central');
+        }
+        self::garantirColuna($pdo, 'vendas',        'pdv_nome', 'varchar:120');
+        self::garantirColuna($pdo, 'sessoes_caixa', 'pdv_nome', 'varchar:120');
+
         self::garantirColuna($pdo, 'sessoes_caixa', 'operador_fechamento_id', 'inteiro');
         self::garantirColuna($pdo, 'sessoes_caixa', 'dados_fechamento',       'json');
         self::garantirColuna($pdo, 'sessoes_caixa', 'enviado_erp_em',         'datahora');
@@ -601,9 +690,11 @@ class Database
 
         return match ($tipoLogico) {
             'texto'    => 'TEXT',
-            'json'     => $mysql ? 'LONGTEXT' : 'TEXT',
-            'inteiro'  => $mysql ? 'INT'      : 'INTEGER',
-            'datahora' => $mysql ? 'DATETIME' : 'TEXT',
+            'json'     => $mysql ? 'LONGTEXT'   : 'TEXT',
+            'inteiro'  => $mysql ? 'INT'        : 'INTEGER',
+            'datahora' => $mysql ? 'DATETIME'   : 'TEXT',
+            // Flag 0/1. TINYINT(1) e não INT, para casar com schema.mysql.sql.
+            'bool'     => $mysql ? 'TINYINT(1)' : 'INTEGER',
             default    => throw new \InvalidArgumentException("Tipo lógico desconhecido: {$tipoLogico}"),
         };
     }

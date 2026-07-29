@@ -14,6 +14,17 @@ use PDO;
  * modo cliente_offline retorna o SQLite local). Quando o servidor
  * volta, o drain copia essas vendas para o MariaDB.
  *
+ * REGRA IMPORTANTE (v7): a drenagem acontece SEMPRE, independente de a venda
+ * já ter sido enviada à API do ERP durante a queda. É tentador pular ("a API já
+ * tem o dado"), mas o banco central não é espelho do ERP: é a base do
+ * fechamento de caixa (Caixa::snapshotFechamento lê vendas/venda_pagamentos
+ * dele) e da auditoria. Uma venda que só foi pra API não entraria no
+ * fechamento, o caixa acusaria diferença falsa, e o fechamento enviado ao ERP
+ * contradiria as vendas que o próprio ERP já aceitou.
+ *
+ * O que evita a duplicata no ERP é a flag `enviado_erp`, copiada junto com a
+ * linha: o central recebe a venda já marcada e o cron dele não reenvia.
+ *
  * Limitações conhecidas da versão minimal:
  *   - Sessão de caixa do outage NÃO é replicada (sessao_id vai NULL no servidor).
  *     O fechamento de caixa local continua sendo enviado ao ERP normalmente.
@@ -34,17 +45,25 @@ class OutboxSync
         if (!self::modoSuportaDrenagem(/*incluiOffline*/ true)) return 0;
 
         $local = Database::pdoLocal();
-        try {
-            $sql = "SELECT COUNT(*) FROM vendas v
-                    LEFT JOIN vendas_drenadas d ON d.venda_local_id = v.id
-                    WHERE d.venda_local_id IS NULL";
-            return (int) $local->query($sql)->fetchColumn();
-        } catch (\Throwable $e) {
-            // Tabela vendas_drenadas ainda não foi criada (1ª invocação).
-            self::garantirTabelaControle($local);
-            return (int) $local->query('SELECT COUNT(*) FROM vendas')->fetchColumn();
-        }
+        self::garantirTabelaControle($local);
+        return (int) $local->query(self::SQL_PENDENTES_COUNT)->fetchColumn();
     }
+
+    /**
+     * Critério de "falta drenar": a flag na própria linha, com a tabela de
+     * controle como rede de segurança para a janela em que o INSERT no central
+     * já commitou mas a marcação local ainda não.
+     */
+    private const SQL_PENDENTES = "SELECT v.* FROM vendas v
+              LEFT JOIN vendas_drenadas d ON d.venda_local_id = v.id
+              WHERE v.enviado_central = 0
+                AND d.venda_local_id IS NULL
+              ORDER BY v.id";
+
+    private const SQL_PENDENTES_COUNT = "SELECT COUNT(*) FROM vendas v
+              LEFT JOIN vendas_drenadas d ON d.venda_local_id = v.id
+              WHERE v.enviado_central = 0
+                AND d.venda_local_id IS NULL";
 
     /**
      * Drena vendas locais pendentes pro servidor.
@@ -70,12 +89,7 @@ class OutboxSync
         $servidor = Database::pdo();
         self::garantirTabelaControle($local);
 
-        $vendasLocais = $local->query(
-            "SELECT v.* FROM vendas v
-              LEFT JOIN vendas_drenadas d ON d.venda_local_id = v.id
-              WHERE d.venda_local_id IS NULL
-              ORDER BY v.id"
-        )->fetchAll();
+        $vendasLocais = $local->query(self::SQL_PENDENTES)->fetchAll();
 
         if (empty($vendasLocais)) {
             return ['ok' => true, 'drenadas' => 0, 'falhas' => 0, 'mensagem' => 'Nenhuma venda pendente.'];
@@ -84,6 +98,7 @@ class OutboxSync
         $stmtItens     = $local->prepare('SELECT * FROM venda_itens WHERE venda_id = ? ORDER BY id');
         $stmtPag       = $local->prepare('SELECT * FROM venda_pagamentos WHERE venda_id = ? ORDER BY ordem, id');
         $stmtMarcar    = $local->prepare('INSERT INTO vendas_drenadas (venda_local_id, venda_servidor_id, drenado_em) VALUES (?, ?, ?)');
+        $stmtFlag      = $local->prepare('UPDATE vendas SET enviado_central = 1 WHERE id = ?');
 
         $drenadas = 0;
         $falhas   = 0;
@@ -100,17 +115,25 @@ class OutboxSync
                 try {
                     // Insere venda no servidor — sem sessao_id (não dá pra
                     // reconciliar a sessão do outage) e sem o id local.
+                    // enviado_erp É COPIADO: se o terminal já mandou essa venda
+                    // pra API durante a queda, a linha chega ao central já
+                    // marcada e o cron dele NÃO reenvia. É assim que se evita
+                    // duplicata no ERP sem deixar de gravar no central.
+                    // enviado_central=1 porque, aqui, a linha passa a existir nele.
                     $ins = $servidor->prepare(
                         'INSERT INTO vendas
-                            (operador_id, pdv_id, sessao_id, numero_pedido_erp,
+                            (operador_id, pdv_id, pdv_nome, sessao_id, numero_pedido_erp,
                              forma_pagamento, valor_total, valor_desconto,
-                             valor_recebido, valor_troco, status, criado_em, atualizado_em)
-                         VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                             valor_recebido, valor_troco, status,
+                             enviado_erp, enviado_central, criado_em, atualizado_em)
+                         VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)'
                     );
                     $ins->execute([
-                        $vl['operador_id'], $vl['pdv_id'], $vl['numero_pedido_erp'],
+                        $vl['operador_id'], $vl['pdv_id'], $vl['pdv_nome'] ?? null,
+                        $vl['numero_pedido_erp'],
                         $vl['forma_pagamento'], $vl['valor_total'], $vl['valor_desconto'],
                         $vl['valor_recebido'], $vl['valor_troco'], $vl['status'],
+                        (int) ($vl['enviado_erp'] ?? 0),
                         $vl['criado_em'], $vl['atualizado_em'],
                     ]);
                     $vendaServidorId = (int) $servidor->lastInsertId();
@@ -142,7 +165,18 @@ class OutboxSync
                     throw $e;
                 }
 
-                $stmtMarcar->execute([(int) $vl['id'], $vendaServidorId, Database::now()]);
+                // Marcação local atômica: mapa de auditoria + flag na linha.
+                // Se só um dos dois entrasse, a próxima execução reavaliaria a
+                // venda — o LEFT JOIN da seleção é o que segura esse caso.
+                $local->beginTransaction();
+                try {
+                    $stmtMarcar->execute([(int) $vl['id'], $vendaServidorId, Database::now()]);
+                    $stmtFlag->execute([(int) $vl['id']]);
+                    $local->commit();
+                } catch (\Throwable $e) {
+                    $local->rollBack();
+                    throw $e;
+                }
                 $drenadas++;
             } catch (\Throwable $e) {
                 $falhas++;

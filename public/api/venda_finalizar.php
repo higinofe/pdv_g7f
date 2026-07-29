@@ -79,6 +79,9 @@ $op = Auth::operador();
 $cabecalho = [
     'operador_id'     => $op['id'] ?? null,
     'pdv_id'          => $pdvId,
+    // Nome ERP de QUEM VENDEU: é o ?pdv= que a API espera, e sem gravar aqui o
+    // central repassaria a venda do terminal atribuindo-a a si mesmo.
+    'pdv_nome'        => (string) Env::get('PDV_NOME', ''),
     'sessao_id'       => (int) $sessao['id'],
     'pagamentos'      => $pagamentos,                  // novo formato
     'forma_pagamento' => null,                          // o Model decide ("misto" se >1)

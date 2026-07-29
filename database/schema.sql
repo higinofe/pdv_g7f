@@ -37,6 +37,10 @@ CREATE INDEX IF NOT EXISTS idx_produtos_descricao    ON produtos (descricao);
 CREATE TABLE IF NOT EXISTS sessoes_caixa (
     id                    INTEGER PRIMARY KEY AUTOINCREMENT,
     pdv_id                TEXT NOT NULL,
+    -- Nome ERP do PDV da sessão (ver vendas.pdv_nome). Sem isso o snapshot de
+    -- fechamento repassado pelo central levava o nome do CENTRAL, não o do
+    -- terminal que operou o caixa.
+    pdv_nome              TEXT,
     operador_id           INTEGER NOT NULL,                   -- quem abriu
     operador_fechamento_id INTEGER,                            -- quem fechou (pode ser outro)
     valor_abertura        REAL NOT NULL DEFAULT 0,
@@ -107,6 +111,23 @@ CREATE TABLE IF NOT EXISTS vendas (
     valor_troco        REAL,
     -- Status: pendente (offline), finalizada (enviada ao ERP), cupom_transmitido
     status             TEXT NOT NULL DEFAULT 'pendente',
+    -- Nome ERP do PDV que VENDEU (o ?pdv= da API). Diferente de pdv_id, que é
+    -- a identidade interna: as duas chaves são configuráveis separadamente.
+    -- Preenchido na criação para o central poder repassar a venda ao ERP
+    -- atribuindo-a ao terminal de origem, e não a ele mesmo.
+    pdv_nome           TEXT,
+    -- Os dois destinos de uma venda são INDEPENDENTES e cada um tem sua flag.
+    -- Não se pode deduzir um do outro: uma venda feita em contingência pode ter
+    -- ido pra API (o terminal tinha internet) e ainda não pro banco central.
+    --   enviado_erp     : a API do ERP já confirmou o recebimento.
+    --   enviado_central : a linha já existe no banco central, OU não precisa ir
+    --                     (foi criada direto nele, ou o PDV é standalone).
+    -- Só o que tem enviado_central=0 é drenado pelo OutboxSync — e é drenado
+    -- SEMPRE, independente de enviado_erp: o banco central é a base do
+    -- fechamento de caixa e da auditoria, não um espelho do ERP. Pular a
+    -- drenagem porque "a API já tem" faria o fechamento subnotificar.
+    enviado_erp        INTEGER NOT NULL DEFAULT 0,
+    enviado_central    INTEGER NOT NULL DEFAULT 1,
     criado_em          TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     atualizado_em      TEXT,
     FOREIGN KEY (operador_id) REFERENCES operadores(id),
@@ -116,6 +137,8 @@ CREATE TABLE IF NOT EXISTS vendas (
 CREATE INDEX IF NOT EXISTS idx_vendas_status    ON vendas (status);
 CREATE INDEX IF NOT EXISTS idx_vendas_criado_em ON vendas (criado_em);
 CREATE INDEX IF NOT EXISTS idx_vendas_sessao    ON vendas (sessao_id);
+CREATE INDEX IF NOT EXISTS idx_vendas_env_erp     ON vendas (enviado_erp);
+CREATE INDEX IF NOT EXISTS idx_vendas_env_central ON vendas (enviado_central);
 
 -- Itens de cada venda
 CREATE TABLE IF NOT EXISTS venda_itens (

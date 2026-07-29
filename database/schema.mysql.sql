@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS produtos (
 CREATE TABLE IF NOT EXISTS sessoes_caixa (
     id                    INT AUTO_INCREMENT PRIMARY KEY,
     pdv_id                VARCHAR(64) NOT NULL,
+    -- Nome ERP do PDV da sessão (ver vendas.pdv_nome).
+    pdv_nome              VARCHAR(120) DEFAULT NULL,
     operador_id           INT NOT NULL,
     operador_fechamento_id INT DEFAULT NULL,
     valor_abertura        DECIMAL(14,2) NOT NULL DEFAULT 0,
@@ -116,11 +118,23 @@ CREATE TABLE IF NOT EXISTS vendas (
     valor_recebido     DECIMAL(14,2) DEFAULT NULL,
     valor_troco        DECIMAL(14,2) DEFAULT NULL,
     status             VARCHAR(30) NOT NULL DEFAULT 'pendente',
+    -- Nome ERP do PDV que VENDEU (o ?pdv= da API). Diferente de pdv_id, que é a
+    -- identidade interna: as duas chaves são configuráveis separadamente.
+    pdv_nome           VARCHAR(120) DEFAULT NULL,
+    -- Destinos INDEPENDENTES, uma flag cada. Ver comentário longo em schema.sql.
+    --   enviado_erp     : a API do ERP já confirmou.
+    --   enviado_central : já existe no banco central (ou não precisa ir).
+    -- O OutboxSync drena tudo com enviado_central=0 SEMPRE, independente de
+    -- enviado_erp — o central é base de fechamento e auditoria, não espelho do ERP.
+    enviado_erp        TINYINT(1) NOT NULL DEFAULT 0,
+    enviado_central    TINYINT(1) NOT NULL DEFAULT 1,
     criado_em          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     atualizado_em      DATETIME DEFAULT NULL,
-    INDEX idx_vendas_status    (status),
-    INDEX idx_vendas_criado_em (criado_em),
-    INDEX idx_vendas_sessao    (sessao_id),
+    INDEX idx_vendas_status      (status),
+    INDEX idx_vendas_criado_em   (criado_em),
+    INDEX idx_vendas_sessao      (sessao_id),
+    INDEX idx_vendas_env_erp     (enviado_erp),
+    INDEX idx_vendas_env_central (enviado_central),
     FOREIGN KEY (operador_id) REFERENCES operadores(id),
     FOREIGN KEY (sessao_id)   REFERENCES sessoes_caixa(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
