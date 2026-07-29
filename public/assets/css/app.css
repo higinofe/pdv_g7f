@@ -5,6 +5,26 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* ===========================================================
+   O atributo `hidden` manda. SEMPRE.
+   ===========================================================
+   O `hidden` do HTML esconde via `display: none` da folha do NAVEGADOR, que
+   perde de qualquer `display` declarado aqui. Então todo componente com
+   `display: flex/grid/inline-flex` ficava visível mesmo com o atributo posto —
+   e o JS deste app esconde tudo por `.hidden = true`.
+
+   Sete elementos estavam nessa situação, entre eles a linha de troco do modal de
+   pagamento (aparecia com troco zero) e os dois banners da topbar, que exibiam
+   o texto fixo do HTML — "PDV servidor offline" e "Envio ao ERP pausado" — desde
+   o carregamento da página, sem nada de errado acontecendo. Alarme falso
+   permanente no caminho do dinheiro.
+
+   Regra única com !important em vez de uma guarda por componente: é o
+   `!important` justificável, porque a intenção do atributo é justamente vencer o
+   estilo do componente. Também impede a próxima ocorrência — qualquer elemento
+   novo com `hidden` já nasce protegido. */
+[hidden] { display: none !important; }
+
 :root {
     --azul:        #A9BCD0;
     --azul-borda:  #7d8fa5;
