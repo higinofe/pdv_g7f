@@ -91,6 +91,43 @@ export function snapshot() {
 export function vazio() { return itens.length === 0; }
 export function ultimo() { return itens[itens.length - 1] || null; }
 
+// Itens sem preço de venda (preço unitário zerado/inválido). Venda com esses
+// itens é bloqueada na finalização — sem isso o valor pago viraria troco.
+export function itensSemPreco() {
+    return itens
+        .map((it, idx) => ({ ...it, seq: idx + 1 }))
+        .filter(it => !(Number(it.preco_unitario) > 0));
+}
+
+// Códigos distintos presentes no cupom — usado para reconsultar preços depois
+// de uma atualização do catálogo (Ctrl+U).
+export function codigosNoCupom() {
+    return [...new Set(itens.map(i => i.produto_codigo))];
+}
+
+// Reaplica os preços do catálogo nos itens já lançados. `mapa` é um Map de
+// codigo → preço unitário. Quantidade e desconto do item são preservados;
+// o desconto da venda é reduzido se passar do novo subtotal. Devolve a lista
+// de alterações para o app informar o operador.
+export function aplicarPrecos(mapa) {
+    const mudancas = [];
+    itens.forEach((it, idx) => {
+        if (!mapa.has(it.produto_codigo)) return;
+        const novo   = Number(mapa.get(it.produto_codigo)) || 0;
+        const antigo = Number(it.preco_unitario) || 0;
+        if (Math.abs(novo - antigo) < 0.005) return;
+        it.preco_unitario = novo;
+        recalcularItem(it);
+        mudancas.push({ seq: idx + 1, descricao: it.descricao, de: antigo, para: novo });
+    });
+    if (mudancas.length > 0) {
+        const sub = subtotalBruto();
+        if (descontoVenda > sub) descontoVenda = sub;
+        render();
+    }
+    return mudancas;
+}
+
 function render() {
     const lista = document.getElementById('carrinho-body');
     if (!lista) return;

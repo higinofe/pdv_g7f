@@ -26,6 +26,20 @@ if (!is_array($itens) || count($itens) === 0) {
     Response::erro('Carrinho vazio');
 }
 
+// Item sem preço de venda não pode ser vendido: ele não soma no total e o
+// valor recebido acabaria virando troco. Bloqueia aqui também (o front já
+// avisa no F4/Finalizar) para nenhuma origem gravar venda irregular.
+$semPreco = [];
+foreach ($itens as $it) {
+    if (!is_array($it)) continue;
+    if (!((float)($it['preco_unitario'] ?? 0) > 0)) {
+        $semPreco[] = trim((string)($it['descricao'] ?? $it['produto_codigo'] ?? 'produto'));
+    }
+}
+if ($semPreco) {
+    Response::erro('Produto sem preço de venda: ' . implode(', ', $semPreco), 422);
+}
+
 $formasValidas = ['dinheiro', 'debito', 'credito', 'pix', 'outros'];
 
 // Pagamento misto: aceita `pagamentos: [{forma, valor}, ...]`. Mantém o

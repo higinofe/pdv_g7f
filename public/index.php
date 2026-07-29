@@ -210,6 +210,7 @@ $jsVer  = max(
                     <button type="button" class="atalho-btn" data-menu="consulta">Consulta preço<span class="kbd-mono">F3</span></button>
                     <button type="button" class="atalho-btn danger" data-menu="cancelar-item">Cancelar item<span class="kbd-mono">F9</span></button>
                     <button type="button" class="atalho-btn" data-menu="desconto">Desconto<span class="kbd-mono">Ctrl+D</span></button>
+                    <button type="button" class="atalho-btn" data-menu="atualizar-precos">Atualizar preços<span class="kbd-mono">Ctrl+U</span></button>
                     <button type="button" class="atalho-btn" data-menu="calculadora">Calculadora<span class="kbd-mono">F12</span></button>
                 </div>
 
@@ -447,6 +448,7 @@ $jsVer  = max(
                     <button type="button" data-menu="pagamento">Pagamento<span>F4</span></button>
                     <button type="button" data-menu="consulta">Consulta de preço<span>F3</span></button>
                     <button type="button" data-menu="consultar-produto">Consultar produto<span>—</span></button>
+                    <button type="button" data-menu="atualizar-precos">Atualizar preços<span>Ctrl+U</span></button>
                     <button type="button" data-menu="cancelar-item">Cancelar item<span>F9</span></button>
                     <button type="button" data-menu="cancelar-cupom">Cancelar cupom<span>F10</span></button>
                     <button type="button" data-menu="sangria">Sangria<span>F7</span></button>
@@ -685,6 +687,23 @@ $jsVer  = max(
                     </button>
                 </div>
                 <p class="hint">Atalho: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd></p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bloqueio de venda com item sem preço de venda. Aberto ao tentar
+         finalizar (F9 / FINALIZAR PEDIDO) quando algum item está com preço
+         unitário zerado. -->
+    <div class="modal" id="modal-sem-preco" hidden>
+        <div class="modal-card glass sem-preco">
+            <header><h2>Produto sem preço de venda</h2><button class="btn-fechar" data-fechar>×</button></header>
+            <div class="modal-body">
+                <p class="sp-mensagem" id="sp-mensagem"></p>
+                <ul class="sp-lista" id="sp-lista"></ul>
+                <p class="hint">Cancele o item no cupom (<kbd>F9</kbd>) ou corrija o preço de venda no cadastro do produto e atualize os preços (<kbd>Ctrl</kbd>+<kbd>U</kbd>).</p>
+                <div class="sp-acoes">
+                    <button type="button" class="btn-primario grande" id="sp-ok">Entendi</button>
+                </div>
             </div>
         </div>
     </div>

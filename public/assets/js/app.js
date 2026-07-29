@@ -542,6 +542,9 @@ async function executarSync(idx) {
         // 12 novo(s), 3 atualizado(s)"). Caímos pra um genérico se ausente.
         sta.textContent = r?.mensagem || 'OK';
         sta.className = 'sync-status ok';
+        // Carga de produtos por este painel também precisa reprecificar o
+        // cupom aberto (mesmo efeito do Ctrl+U). Só existe em modo app.
+        if (passo.api === 'cargaProdutos') await window.__pdvReprecificar?.();
         // Libera o próximo passo.
         const prox = SYNC_PASSOS[idx + 1];
         if (prox) {
@@ -1052,6 +1055,7 @@ if (!emSplash) {
         'pagamento':         () => abrirPagamento(),
         'consulta':          () => abrirConsulta(),
         'consultar-produto': () => abrirConsulta(),
+        'atualizar-precos':  () => atualizarPrecos(),
         'cancelar-item':     () => cancelarItem(),
         'cancelar-cupom':    () => cancelarVenda(),
         'sangria':           () => abrirMovimento('sangria'),
@@ -1133,6 +1137,13 @@ if (!emSplash) {
                 // abre o diálogo "Abrir arquivo" do sistema operacional.
                 e.preventDefault();
                 exigirAdmin('Sincronizar operadores com o ERP', sincronizarOperadores);
+                return;
+            }
+            if (k === 'u') {                // Ctrl+U — Atualizar preços dos produtos
+                // preventDefault SEMPRE — o Ctrl+U do navegador abre o
+                // "ver código-fonte" da página.
+                e.preventDefault();
+                atualizarPrecos();
                 return;
             }
             if (k === 'e') {                // Ctrl+E — Encerrar caixa (alternativa
@@ -1270,22 +1281,92 @@ if (!emSplash) {
         });
     });
 
-    // ----- F3 Carga -----
-    async function cargaProdutos() {
+    // ----- Ctrl+U — Atualizar preços dos produtos (carga do ERP) -----
+    // Mesma sistemática do Ctrl+O (sincronizar operadores): trava reentrante,
+    // overlay de loading — o atalho pode ser disparado sem nenhum modal
+    // aberto — e toast com o resultado. Depois da carga, os itens que já
+    // estiverem no cupom são reprecificados (ver reprecificarCupom).
+    let atualizandoPrecos = false;
+    async function atualizarPrecos() {
+        if (atualizandoPrecos) {
+            toast('Atualização de preços já em andamento…', 'aviso');
+            return;
+        }
         const ok = await confirmar({
-            titulo:    'Atualizar catálogo de produtos?',
-            mensagem:  'Os produtos serão recarregados a partir do ERP. Isso pode demorar alguns minutos.',
+            titulo:    'Atualizar preços dos produtos?',
+            mensagem:  'O catálogo (preços e descrições) será recarregado a partir do ERP. '
+                     + 'Isso pode demorar alguns minutos.',
             confirmar: 'Atualizar',
         });
         if (!ok) return;
-        const stop = loading('Carregando produtos do ERP…');
+
+        atualizandoPrecos = true;
+        // Botões visíveis da ação (barra de atalhos rápidos + menu F2) ficam
+        // desabilitados enquanto a carga roda.
+        const botoes = [...document.querySelectorAll('[data-menu="atualizar-precos"]')];
+        botoes.forEach(b => { b.disabled = true; });
+        const stop = loading('Atualizando preços a partir do ERP…');
         try {
             const r = await api.cargaProdutos();
-            toast(r.mensagem || `Carga concluída: ${r.total} produtos`, 'sucesso');
+            toast(r.mensagem || `Carga concluída: ${r.total} produtos`, 'sucesso', 5000);
+            await reprecificarCupom();
         } catch (err) {
-            toast('Falha na carga: ' + err.message, 'erro', 6000);
-        } finally { stop(); }
+            toast('Falha na atualização de preços: ' + err.message, 'erro', 7000);
+            console.error('[atualizarPrecos] falha', err);
+        } finally {
+            botoes.forEach(b => { b.disabled = false; });
+            atualizandoPrecos = false;
+            stop();
+        }
     }
+
+    // Reconsulta no catálogo local (já atualizado) o preço de cada item do
+    // cupom e reaplica. Sem isso o cupom seguiria com o preço antigo — e, no
+    // caso de item sem preço, o operador continuaria travado na finalização
+    // mesmo depois de corrigir o cadastro.
+    async function reprecificarCupom() {
+        const codigos = carrinho.codigosNoCupom();
+        if (codigos.length === 0) return;
+
+        const mapa = new Map();
+        const faltando = [];
+        await Promise.all(codigos.map(async (cod) => {
+            try {
+                const r = await api.buscarProduto(cod);
+                mapa.set(cod, Number(r.produto?.preco) || 0);
+            } catch {
+                faltando.push(cod);   // saiu do catálogo ou consulta falhou
+            }
+        }));
+
+        const mudancas = carrinho.aplicarPrecos(mapa);
+
+        // Total mudou: o modal de pagamento (se aberto) e os pagamentos já
+        // lançados precisam ser reavaliados.
+        const modalPag = document.getElementById('modal-pagamento');
+        if (modalPag && !modalPag.hidden) repintarPagamento();
+
+        if (mudancas.length > 0) {
+            const resumo = mudancas
+                .slice(0, 3)
+                .map(m => `${m.descricao}: ${fmt.moeda(m.de)} → ${fmt.moeda(m.para)}`)
+                .join(' · ');
+            const extra = mudancas.length > 3 ? ` (+${mudancas.length - 3})` : '';
+            toast(`Cupom atualizado — ${resumo}${extra}`, 'aviso', 8000);
+        } else if (faltando.length === 0) {
+            toast('Nenhum item do cupom teve mudança de preço.', 'sucesso', 4000);
+        }
+
+        if (faltando.length > 0) {
+            toast(`Não foi possível reconsultar: ${faltando.join(', ')}`, 'erro', 7000);
+        }
+        if (carrinho.itensSemPreco().length > 0) {
+            toast('Ainda há item sem preço de venda no cupom.', 'aviso', 6000);
+        }
+    }
+    // O painel de sync (Ctrl+, → Sincronização) vive em escopo de módulo e
+    // também recarrega o catálogo; publica o reprecificar pra ele.
+    window.__pdvReprecificar = reprecificarCupom;
 
     // ----- F4 / F5 -----
     function cancelarItem() {
@@ -1435,8 +1516,35 @@ if (!emSplash) {
         document.getElementById('btn-finalizar-pedido').disabled = !podeFinalizar;
     }
 
+    // Venda com item sem preço de venda é bloqueada: antes, o valor recebido
+    // acabava virando troco (produto zerado não soma no total). Mostra um modal
+    // listando os produtos irregulares. Retorna true se bloqueou.
+    function bloquearSemPreco() {
+        const semPreco = carrinho.itensSemPreco();
+        if (semPreco.length === 0) return false;
+
+        const msg = semPreco.length === 1
+            ? 'O produto abaixo está sem preço de venda. A venda não pode ser finalizada.'
+            : `${semPreco.length} produtos estão sem preço de venda. A venda não pode ser finalizada.`;
+        document.getElementById('sp-mensagem').textContent = msg;
+        document.getElementById('sp-lista').innerHTML = semPreco.map(it => `
+            <li>
+                <span class="sp-seq">${String(it.seq).padStart(3, '0')}</span>
+                <span class="sp-desc">${escapar(it.descricao)}</span>
+                <span class="sp-cod">Cód. ${escapar(it.produto_codigo)}</span>
+            </li>
+        `).join('');
+
+        // Empilha sobre o modal de pagamento (modal.abrir não fecha os outros);
+        // o foco no "Entendi" vem do próprio modal.abrir.
+        modal.abrir('modal-sem-preco');
+        return true;
+    }
+    document.getElementById('sp-ok')?.addEventListener('click', () => modal.fechar('modal-sem-preco'));
+
     function abrirPagamento() {
         if (carrinho.vazio()) return toast('Adicione itens antes de finalizar', 'aviso');
+        if (bloquearSemPreco()) return;
         pagamentosEmAndamento = [];
         formaAtual = null;
         document.getElementById('pag-entrada').hidden = true;
@@ -1532,6 +1640,9 @@ if (!emSplash) {
     });
 
     async function finalizarPedido() {
+        // Rechecagem: o item pode ter entrado no cupom antes do F4 ou o preço
+        // ter zerado numa recarga do catálogo.
+        if (bloquearSemPreco()) return;
         if (pagFalta() > 0.005) return toast('Ainda falta cobrir o total', 'aviso');
         if (pagamentosEmAndamento.length === 0) return toast('Nenhum pagamento informado', 'aviso');
 

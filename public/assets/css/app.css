@@ -1054,6 +1054,48 @@ kbd {
 .modal-card.confirmar .cf-acoes .btn-secundario {
     min-width: 140px;
 }
+/* ===========================================================
+   Modal de bloqueio: produto sem preço de venda.
+   =========================================================== */
+.modal-card.sem-preco { width: min(560px, 92vw); }
+.modal-card.sem-preco .sp-mensagem {
+    font-size: var(--fs-base);
+    line-height: 1.5;
+    margin: 4px 0 14px;
+    color: #2c3e50;
+}
+.modal-card.sem-preco .sp-lista {
+    list-style: none;
+    margin: 0 0 14px;
+    padding: 0;
+    max-height: 34vh;
+    overflow-y: auto;
+    border: 1px solid rgba(192, 57, 43, 0.35);
+    border-radius: 8px;
+}
+.modal-card.sem-preco .sp-lista li {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 10px;
+    align-items: center;
+    padding: 9px 12px;
+    background: rgba(192, 57, 43, 0.06);
+}
+.modal-card.sem-preco .sp-lista li + li {
+    border-top: 1px solid rgba(192, 57, 43, 0.2);
+}
+.modal-card.sem-preco .sp-seq {
+    font-variant-numeric: tabular-nums;
+    color: #7f8c8d;
+}
+.modal-card.sem-preco .sp-desc { font-weight: 600; color: #2c3e50; }
+.modal-card.sem-preco .sp-cod  { color: #c0392b; white-space: nowrap; }
+.modal-card.sem-preco .sp-acoes {
+    display: flex;
+    justify-content: flex-end;
+}
+.modal-card.sem-preco .sp-acoes .btn-primario { min-width: 160px; }
+
 /* Variante "perigoso" do botão de confirmar (deletar / reiniciar etc.) */
 .btn-primario.perigoso {
     background: #c0392b;
@@ -1353,7 +1395,9 @@ body.app .pdv {
 .mini.destaque .mini-valor { color: var(--g-azul); font-weight: 700; }
 
 /* Atalhos rápidos */
-.atalhos-rapidos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+/* 5 colunas: Consulta, Cancelar item, Desconto, Calculadora, Atualizar preços.
+   Uma linha só — no kiosk 1366×768 uma segunda linha come altura do cupom. */
+.atalhos-rapidos { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
 .atalho-btn {
     background: #fff;
     border: 1px solid var(--g-b-forte);
@@ -1371,6 +1415,9 @@ body.app .pdv {
 }
 .atalho-btn:hover { border-color: var(--g-azul); color: var(--g-azul); }
 .atalho-btn.danger:hover { border-color: var(--g-verm); color: var(--g-verm); }
+/* Enquanto a carga de preços roda (Ctrl+U), o botão fica travado. */
+.atalho-btn:disabled { opacity: 0.5; cursor: default; }
+.atalho-btn:disabled:hover { border-color: var(--g-b-forte); color: var(--g-txt); }
 
 .pdv-entrada-spacer { flex: 1; }
 .pdv-entrada-rodape { font-size: 12px; color: var(--g-muted); }
