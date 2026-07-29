@@ -1316,6 +1316,15 @@ kbd {
    =========================================================================== */
 :root {
     --g-navy:    #0E2C57;
+    /* Fundo da topbar da frente de caixa. Grafite NEUTRO de propósito: o logo
+       G7F é um anel azul-neon sobre miolo azul-escuro, e contra o --g-navy o
+       miolo se dissolvia no fundo — o crachá perdia a borda. Num cinza
+       dessaturado o azul do anel salta e a peça vira objeto.
+
+       Escuro, e não cinza claro, porque TUDO na barra é claro-sobre-escuro:
+       texto branco, secundários acinzentados, chips translúcidos de branco,
+       banners em rgba. Clarear o fundo exigiria redesenhar cada um deles. */
+    --g-cinza:   #2F343B;
     --g-azul:    #16407C;
     --g-azul-cl: #EAF1FA;
     --g-ambar:   #F6B93B;
@@ -1358,7 +1367,7 @@ body.app {
 body.app .topbar {
     height: 56px;
     flex-shrink: 0;
-    background: var(--g-navy);
+    background: var(--g-cinza);
     border: none;
     display: flex;
     align-items: center;
@@ -1367,18 +1376,26 @@ body.app .topbar {
     color: #fff;
 }
 .tb-brand { display: flex; align-items: center; gap: 12px; }
+/* Antes era um quadrado âmbar com o texto "G7". Agora é o crachá redondo
+   g7f_round_icon.png, que já traz anel e brilho próprios — nada de fundo ou
+   borda aqui, senão aparece um quadrado atrás de uma arte redonda.
+   width/height no HTML também, para a barra não pular enquanto a imagem carrega. */
 .tb-logo {
-    width: 32px; height: 32px;
-    background: var(--g-ambar);
-    border-radius: 8px;
-    display: grid; place-items: center;
-    color: var(--g-navy);
-    font-weight: 700; font-size: 13px;
+    width: 36px; height: 36px;
+    display: block;
+    object-fit: contain;
+    flex-shrink: 0;
 }
-.tb-nome { font-size: 16px; font-weight: 700; color: #fff; }
+/* nowrap: com os dois banners visíveis (fila pausada + venda recusada) a barra
+   fica disputada e o flex quebrava "G7F PDV" em duas linhas dentro de uma barra
+   de altura fixa. A marca é a última coisa que pode desmontar. */
+.tb-nome { font-size: 16px; font-weight: 700; color: #fff; white-space: nowrap; }
 .tb-nome-ac { color: var(--g-ambar); }
 .tb-divisor { width: 1px; height: 24px; background: rgba(255,255,255,.15); }
-.tb-info { font-size: 13px; color: #9FB6D6; }
+/* Secundários passaram de azul-acinzentado (#9FB6D6, calibrado pro navy) para
+   cinza neutro: sobre grafite o tom azulado puxava a barra de volta pro azul e
+   competia com o único azul que deve chamar atenção, o do logo. */
+.tb-info { font-size: 13px; color: #B4BCC7; }
 .tb-info strong { color: #fff; font-weight: 700; }
 .tb-spacer { flex: 1; }
 .tb-status-caixa {
@@ -1391,7 +1408,7 @@ body.app .topbar {
 }
 body.app .relogio {
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 13px; color: #9FB6D6;
+    font-size: 13px; color: #B4BCC7;
     font-variant-numeric: tabular-nums;
 }
 .tb-menu {
@@ -1412,7 +1429,7 @@ body.app .topbar .sync-status {
     border: 1px solid rgba(255,255,255,.18);
     border-radius: 8px;
     padding: 6px 10px;
-    color: #cfe0f4;
+    color: #D5DAE1;
     font-size: 12px; font-weight: 600;
     display: flex; align-items: center; gap: 7px;
 }

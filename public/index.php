@@ -28,6 +28,9 @@ $bodyClass = $emSplash ? 'splash-screen' : 'app';
 // qualquer módulo é editado — evita servir api.js/ui.js/carrinho.js antigos
 // do cache enquanto app.js já foi rebuscado).
 $cssVer = @filemtime(__DIR__ . '/assets/css/app.css') ?: time();
+// Logo da topbar: versão própria, para trocar a arte não depender de mexer no
+// CSS só para furar o cache do kiosk.
+$logoVer = @filemtime(__DIR__ . '/assets/img/g7f_round_icon.png') ?: $cssVer;
 $jsVer  = max(
     @filemtime(__DIR__ . '/assets/js/app.js')      ?: 0,
     @filemtime(__DIR__ . '/assets/js/api.js')      ?: 0,
@@ -142,7 +145,8 @@ $jsVer  = max(
         <!-- ============== TOPBAR ============== -->
         <header class="topbar">
             <div class="tb-brand">
-                <span class="tb-logo">G7</span>
+                <img class="tb-logo" src="/assets/img/g7f_round_icon.png?v=<?= $logoVer ?>"
+                     alt="G7F" width="34" height="34" decoding="async">
                 <span class="tb-nome">G7F <span class="tb-nome-ac">PDV</span></span>
             </div>
             <span class="tb-divisor"></span>
