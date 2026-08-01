@@ -15,6 +15,10 @@ deploy/PDV-instalador*.iso.sha256
 deploy/*.img
 deploy/*.img.gz
 
+# Repositório APT offline embutido na ISO (~320 MB de .deb baixados).
+# Reproduzível a qualquer momento com: sudo bash deploy/baixar-pacotes.sh
+deploy/pacotes/
+
 # Variáveis de ambiente / segredos (use config/.env.example como template)
 config/.env
 .env
