@@ -299,6 +299,7 @@ rede plana, segmente a rede — é a mitigação que vale mais que qualquer ajus
 | | |
 |---|---|
 | Papéis | `standalone` (isolado) · `servidor` (central) · `cliente` (terminal) |
+| Versão de uma máquina | `curl -s http://<ip>/api/db_estado.php` → `versao`. Compare o **`schema`**, não o `app`, ao diagnosticar central × terminal |
 | Porta do banco | 3306 |
 | Cron | a cada 2 min; **só o central** transmite (terminal sai sem fazer nada) |
 | Timeout de conexão ao central | 2 s (curto de propósito) |

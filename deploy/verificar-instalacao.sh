@@ -188,8 +188,40 @@ if [[ -n "$PHP_VER" ]]; then
         falha "bootstrap falhou: $(echo "$BOOT" | head -3 | tr '\n' ' ')"
         MODO=""
     fi
+
+    # ── Identidade da build ──────────────────────────────────────────────────
+    # É a resposta para "que versão está nessa máquina?", que antes só dava para
+    # obter inspecionando o git por SSH.
+    VERSAO_LINHA="$(sudo -u www-data php -r '
+        ob_start(); require "/var/www/pdv/app/bootstrap.php"; ob_end_clean();
+        echo App\Helpers\Versao::linha();' 2>/dev/null)"
+    if [[ -n "$VERSAO_LINHA" ]]; then
+        ok "versão: $VERSAO_LINHA"
+    else
+        aviso "não consegui ler a versão da build (App\\Helpers\\Versao)"
+    fi
+
+    # Schema da build × schema gravado no banco primário. Divergência aqui é o
+    # que derruba um terminal em contingência com "banco na versão N, precisa da
+    # M" — e no central significa que o boot não conseguiu aplicar a migração.
+    SCHEMA_BUILD="$(sudo -u www-data php -r '
+        ob_start(); require "/var/www/pdv/app/bootstrap.php"; ob_end_clean();
+        echo App\Helpers\Versao::schema();' 2>/dev/null)"
+    SCHEMA_BANCO="$(sudo -u www-data php -r '
+        ob_start(); require "/var/www/pdv/app/bootstrap.php"; ob_end_clean();
+        $s = App\Helpers\Database::pdo()->prepare("SELECT valor FROM configuracoes WHERE chave = ?");
+        $s->execute(["schema_versao"]);
+        echo (string) $s->fetchColumn();' 2>/dev/null)"
+    if [[ -n "$SCHEMA_BUILD" && "$SCHEMA_BUILD" == "$SCHEMA_BANCO" ]]; then
+        ok "schema do banco em dia (build $SCHEMA_BUILD = banco $SCHEMA_BANCO)"
+    elif [[ -n "$SCHEMA_BUILD" && -n "$SCHEMA_BANCO" ]]; then
+        falha "schema divergente: build espera $SCHEMA_BUILD, banco está em $SCHEMA_BANCO"
+    elif [[ -n "$SCHEMA_BUILD" ]]; then
+        falha "banco sem schema_versao gravado — o boot não aplicou o schema"
+    fi
 else
     MODO=""
+    VERSAO_LINHA=""
 fi
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -476,6 +508,7 @@ fi
 # ─────────────────────────────────────────────────────────────────────────────
 echo
 echo "════════════════════════════════════════════════════════"
+[[ -n "${VERSAO_LINHA:-}" ]] && echo " $VERSAO_LINHA"
 if [[ $FALHAS -eq 0 ]]; then
     printf " \033[32mSEM FALHAS\033[0m — %d aviso(s)\n" "$AVISOS"
     echo " PDV pronto. Faça o teste de aceitação de docs/INSTALACAO-REDE.md §4."

@@ -423,9 +423,22 @@ echo "Máquina:   $(hostname)"
 echo "IP:        $(hostname -I | awk '{print $1}')"
 echo "PDV:       http://$(hostname -I | awk '{print $1}')"
 echo "Papel:     $(sudo -u www-data php -r 'require "/var/www/pdv/app/bootstrap.php"; echo App\Helpers\Database::modo();')"
-echo "Branch:    $(git -C /var/www/pdv branch --show-current)"
+echo "Versão:    $(sudo -u www-data php -r 'require "/var/www/pdv/app/bootstrap.php"; echo App\Helpers\Versao::linha();')"
 echo "Navegador: $(command -v chromium || command -v surf || echo NENHUM)"
 ```
+
+A versão também sai pela rede, sem login — é assim que o suporte descobre o que está numa
+máquina da loja sem depender de SSH:
+
+```bash
+curl -s http://<ip-do-pdv>/api/db_estado.php | python3 -c 'import json,sys; print(json.load(sys.stdin)["versao"])'
+# {'app': 'v7', 'schema': '11', 'commit': 'afc459c', 'branch': 'feat/v7-banco-central-contingencia'}
+```
+
+⚠️ **`app` e `schema` são numerações diferentes e não se acompanham.** `app` é o release
+(comunicação humana); `schema` é o que decide se um terminal consegue operar contra o banco
+do central. Ao diagnosticar incompatibilidade entre central e terminal, **compare o
+`schema`**, não o `app`.
 
 Relate também: qualquer aviso do §5 que ficou de pé, se o kiosk terminou no `surf` em vez do
 Chromium, e — se este é o central — o **IP** e se ele foi fixado por reserva de DHCP ou por

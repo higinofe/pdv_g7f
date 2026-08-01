@@ -209,6 +209,39 @@ mudança não chegar aos bancos já instalados.
 As migrações rodam nos **dois dialetos** e `tipoSql()` traduz tipo lógico por dialeto, para
 banco migrado e banco novo não divergirem.
 
+## 8b. As três numerações — não confunda
+
+`App\Helpers\Versao` é a fonte única da identidade da build. Existem **três** números
+independentes, e tratá-los como um só já custou diagnóstico:
+
+| | Onde | Para quê | Hoje |
+|---|---|---|---|
+| **Release do app** | `Versao::APP` | Comunicação humana ("estamos na v7") | `v7` |
+| **Versão de schema** | `Database::SCHEMA_VERSAO` | **Compatibilidade real** central × terminal | `11` |
+| Nome da imagem | argumento do `build-iso.sh` | Rótulo do pendrive | `v7` |
+
+Não se acompanham **de propósito**: um ajuste de layout fecha release sem tocar no banco, e
+uma migração incrementa o schema no meio de um release. A ISO apenas *carrega* um release —
+`build-iso.sh v8` gera uma imagem v8 sem mudar uma linha do app.
+
+**Ao diagnosticar incompatibilidade entre central e terminal, compare o `schema`.** É ele que
+produz *"banco na versão 8, precisa da 9"* e derruba o terminal em contingência; o release do
+app não tem efeito nenhum nessa decisão.
+
+Antes disso, `v7` só existia em comentário, documentação e nome de arquivo: **nada no código
+em execução declarava a própria versão**, então numa máquina em campo era impossível
+perguntar ao PDV qual release ele era. Agora sai em `/api/db_estado.php` (sem auth, para o
+suporte alcançar por `curl` na rede da loja) e no `deploy/verificar-instalacao.sh`.
+
+⚠️ Ao fechar uma release, incremente `Versao::APP` **e** crie a tag no repositório
+(`git tag -a v8`), senão a versão que a máquina informa e a que existe no histórico deixam de
+ser a mesma coisa.
+
+`Versao::commit()` lê os arquivos do `.git` direto, sem invocar o binário `git`: o php-fpm
+roda como www-data, `shell_exec` pode estar desabilitado, e um `git` que bloqueie travaria o
+request. Cobre ref solta, `packed-refs` (depois de um `git gc`) e HEAD destacado; qualquer
+imprevisto responde `null`.
+
 ## 9. Armadilhas conhecidas — leia antes de mexer
 
 **1. Migrações rodam ANTES do schema.** O `schema.sql` traz `CREATE INDEX` sobre colunas
@@ -243,6 +276,7 @@ default `001` — dois terminais iguais fariam um enxergar o caixa aberto do out
 | | |
 |---|---|
 | Conexões, schema, migrações | `app/Helpers/Database.php` |
+| Versão do app, schema e commit | `app/Helpers/Versao.php` |
 | Pausa de envio ao ERP | `app/Helpers/PausaEnvio.php` |
 | Cliente HTTP + classificação de falha | `app/Services/ErpClient.php` |
 | Envio de vendas | `app/Services/VendaSync.php` |

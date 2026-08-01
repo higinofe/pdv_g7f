@@ -4,6 +4,7 @@ require __DIR__ . '/../../app/bootstrap.php';
 use App\Helpers\Database;
 use App\Helpers\Env;
 use App\Helpers\Response;
+use App\Helpers\Versao;
 
 // Sem auth — a UI usa esse endpoint pra decidir se mostra banner de offline
 // na topbar e pra exibir o motivo na mensagem de erro de operações que
@@ -44,6 +45,11 @@ switch ($modo) {
 Response::ok([
     'modo'       => $modo,
     'driver'     => Database::driver(),
+    // Identidade da build. Fica aqui, num endpoint SEM auth que a UI já
+    // consulta, porque o caso de uso é o suporte perguntar "que versão está
+    // nessa máquina?" a partir de um `curl` na rede da loja — exatamente
+    // quando ninguém consegue logar para descobrir.
+    'versao'     => Versao::resumo(),
     'tipo'       => $tipo,
     'resumo'     => $resumo,
     'detalhe'    => $detalhe,

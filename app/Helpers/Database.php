@@ -45,8 +45,12 @@ class Database
      *
      * Esquecer de incrementar faz a mudança de schema não chegar aos bancos já
      * instalados. É o único ponto de manutenção manual desse mecanismo.
+     *
+     * Público porque é o número que o suporte precisa ler numa máquina em campo
+     * (via `Versao` e `/api/db_estado.php`): é ele — não o release do app — que
+     * decide se um terminal consegue operar contra o banco do central.
      */
-    private const SCHEMA_VERSAO = '11';
+    public const SCHEMA_VERSAO = '11';
     private const CHAVE_SCHEMA_VERSAO = 'schema_versao';
 
     /**

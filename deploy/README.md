@@ -88,6 +88,7 @@ Senha de administrador do modal de config: `admin` (troque com Ctrl+Shift+A).
 
 | Sintoma | Onde olhar |
 |---|---|
+| Que versão está nesta máquina? | `curl -s http://<ip>/api/db_estado.php` → campo `versao` (`app`, `schema`, `commit`) |
 | Instalação não terminou (console em vez do PDV) | `systemctl status pdv-setup`, `/var/log/pdv-setup.log` |
 | Tela em branco no kiosk | `curl -I http://localhost`, `systemctl status nginx php8.1-fpm` |
 | Kiosk não abre / X não sobe | `journalctl -u getty@tty1`, `~pdv/.xsession-errors` |
