@@ -98,7 +98,7 @@ GH_TOKEN='ghp_xxxxxxxxxxxxxxxxxxxx'
 ```
 
 ```bash
-sudo git clone --branch feat/v7-banco-central-contingencia \
+sudo git clone --branch main \
     "https://${GH_TOKEN}@github.com/higinofe/pdv_g7f.git" /var/www/pdv
 ```
 
@@ -109,15 +109,23 @@ sudo git clone --branch feat/v7-banco-central-contingencia \
 
 ### 2.1 Qual branch
 
-⚠️ **`main` está atrasada e não tem a v7.** Enquanto a v7 não for mesclada, clone
-`feat/v7-banco-central-contingencia`. Instalar `main` entrega um PDV v6: sem classificação de
-falha de envio, sem `uuid` idempotente de fechamento, sem banner de fila pausada.
+**`main` é a branch oficial da instalação.** A v7 foi mesclada nela (PR #1, merge `fa27542`) —
+`feat/v7-banco-central-contingencia` não tem mais nada que `main` não tenha e **não deve ser
+usada**. Instalar de uma branch de trabalho entrega uma máquina de loja num código que ninguém
+garante.
 
-Confira o que veio:
+Confira o que veio — a branch tem que ser `main` e o log tem que conter o merge da v7:
 
 ```bash
+git -C /var/www/pdv branch --show-current      # main
 git -C /var/www/pdv log --oneline -3
-git -C /var/www/pdv branch --show-current
+```
+
+Confirme também que é mesmo v7 (e não uma cópia velha), antes de instalar:
+
+```bash
+grep -n "const APP" /var/www/pdv/app/Helpers/Versao.php        # 'v7'
+grep -n "SCHEMA_VERSAO =" /var/www/pdv/app/Helpers/Database.php # '11'
 ```
 
 ### 2.2 Tirar o token do disco (obrigatório)
@@ -139,8 +147,8 @@ código é ação de manutenção, com alguém presente. Para automatizar mais t
 deploy key por máquina (chave SSH só de leitura, revogável individualmente) — nunca o token
 da organização.
 
-**Portão 2** — `/var/www/pdv/public/index.php` existe, a branch é a v7, e o grep do token
-respondeu `0`.
+**Portão 2** — `/var/www/pdv/public/index.php` existe, a branch é `main` com o merge da v7, e o
+grep do token respondeu `0`.
 
 ---
 
@@ -161,7 +169,7 @@ São 9 passos, ~10 a 20 min (o Chromium é a parte demorada). O que esperar:
 |---|---|---|
 | 1 | Hostname `pdv-<mac>` | Único por máquina; dois `pdv` na rede tornam o DHCP ambíguo |
 | 2 | Pacotes | nginx, PHP 8.3, MariaDB, Xorg, openbox, navegador |
-| 3 | Banco local + `.env` | Cria `config/.env` a partir do `.env.example` |
+| 3 | Projeto, banco local e `.env` | Cria `config/.env` a partir do `.env.example` (se já existir, **preserva**) |
 | 4 | MariaDB | Gera senha aleatória, aplica GRANT restrito ao `/24` real |
 | 5 | nginx | Ajusta o socket para a versão de PHP da série (8.3 na 24.04) |
 | 6 | Usuário `pdv` | Dono da sessão gráfica |
@@ -190,10 +198,16 @@ sudo PDV_PPA_CHROMIUM=0 bash deploy/install.sh   # sem o PPA (cai no snap ou sur
 sudo PDV_PERMITIR_SNAP=0 bash deploy/install.sh  # nunca snap
 ```
 
-Se o `install.sh` escolheu o snap, o perfil do navegador vai para `~/chromium-pdv` **sem
-ponto**, de propósito: o snap é confinado pela interface `home`, que só dá acesso a arquivos
-**não ocultos** do `$HOME` — com `~/.chromium-pdv` o AppArmor nega a escrita e o navegador
-não abre. O `pdv-navegador` detecta isso em runtime.
+O `pdv-navegador` trata snap e `.deb` de formas diferentes, e a diferença é o perfil:
+
+| Navegador | Perfil | Por quê |
+|---|---|---|
+| Chromium `.deb` (PPA/repo) | `--user-data-dir=/home/pdv/.chromium-pdv` | Perfil fixo, separado de navegação manual |
+| Chromium **snap** | **nenhuma flag** — o snap usa `~/snap/chromium/` | O confinamento (interface `home`) só libera arquivos **não ocultos** do `$HOME`; com `--user-data-dir` apontando para um diretório oculto o AppArmor nega e o navegador nem abre |
+| `surf` | não se aplica | — |
+
+A detecção é em runtime (`/snap/*` ou `readlink -f` = `/usr/bin/snap`), não na instalação — um
+Chromium que mude de origem depois continua abrindo.
 
 ### 3.2 Se a faixa de rede for detectada errada
 
@@ -383,7 +397,7 @@ sudo journalctl -b -u getty@tty1 --no-pager | tail -30
 |---|---|---|
 | Para no login de texto | autologin não aplicado | conferir `/etc/systemd/system/getty@tty1.service.d/override.conf` |
 | Tela preta, X de pé | navegador ausente ou falhando | rodar `sudo -u pdv DISPLAY=:0 /usr/local/bin/pdv-navegador` e ler o erro |
-| Chromium snap não abre | perfil em diretório oculto negado pelo AppArmor | conferir se `pdv-navegador` usa `~/chromium-pdv` sem ponto |
+| Chromium snap não abre | `--user-data-dir` oculto negado pelo AppArmor | no ramo snap, `pdv-navegador` **não** pode passar `--user-data-dir` (§3.1) |
 | "Não foi possível conectar" | nginx/php-fpm subiram depois dos 90 s | `systemctl status nginx php8.3-fpm` |
 | Layout empilhado, atalhos cortados | tela em 800x600 (GPU virtual) | o `autostart` já força 1366x768; ver se o `xrandr` falhou |
 | `F11`/`F12` não fazem nada | o navegador/WM engole essas teclas | é esperado — os atalhos do PDV são `Ctrl+letra` |
@@ -432,7 +446,7 @@ máquina da loja sem depender de SSH:
 
 ```bash
 curl -s http://<ip-do-pdv>/api/db_estado.php | python3 -c 'import json,sys; print(json.load(sys.stdin)["versao"])'
-# {'app': 'v7', 'schema': '11', 'commit': 'afc459c', 'branch': 'feat/v7-banco-central-contingencia'}
+# {'app': 'v7', 'schema': '11', 'commit': 'fa27542', 'branch': 'main'}
 ```
 
 ⚠️ **`app` e `schema` são numerações diferentes e não se acompanham.** `app` é o release
@@ -468,7 +482,7 @@ netplan.
 | Deixar o token do GitHub em `.git/config` | Token da organização numa máquina de loja (§2.2) |
 | Imprimir token ou senha em log ou resumo | Ficam no histórico do terminal e no transcript |
 | `apt-get install chromium-browser` | É gatilho de snap: ~200 MB, foi o que matou a v6 |
-| `git checkout main` para "atualizar" | `main` está atrasada e não tem a v7 |
+| Instalar de `feat/v7-banco-central-contingencia` ou de outra branch de trabalho | `main` é a branch oficial desde o merge da v7; branch de trabalho não tem garantia |
 | Configurar terminal antes de o central passar no §7 | O sintoma aparece no terminal e a causa está na outra máquina |
 | Dar `PDV_ROLE=servidor` a um segundo PDV | Dois bancos divergentes e venda duplicada no ERP |
 

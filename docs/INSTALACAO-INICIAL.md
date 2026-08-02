@@ -53,11 +53,12 @@ scripts.
 ```bash
 GH_TOKEN='<token-do-github>'
 sudo mkdir -p /var/www
-sudo git clone --branch feat/v7-banco-central-contingencia \
+sudo git clone --branch main \
     "https://${GH_TOKEN}@github.com/higinofe/pdv_g7f.git" /var/www/pdv
 ```
 
-⚠️ **`main` não tem a v7** — está atrasada. Use a branch acima enquanto não for mesclada.
+**`main` é a branch oficial** — a v7 foi mesclada nela (PR #1). Não instale de
+`feat/v7-banco-central-contingencia` nem de outra branch de trabalho.
 
 Tire o token do disco, porque o `git clone` o grava em `.git/config` em texto puro:
 
