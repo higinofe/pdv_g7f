@@ -2,6 +2,13 @@
 
 Ubuntu Server 22.04/24.04 + Nginx + PHP-FPM + SQLite/MariaDB + kiosk gráfico.
 
+## Instalação passo a passo
+
+**`../docs/INSTALACAO-INICIAL.md`** — do Ubuntu Server 24.04 recém-instalado até a máquina
+ligar e abrir o PDV em tela cheia. Parte 1: clone, PHP, nginx, bancos. Parte 2: o mapa do
+kiosk (autologin, X, openbox, navegador). É o que o `install.sh` faz, escrito comando por
+comando — use para executar à mão ou para consertar uma máquina fora do lugar.
+
 ## Caminho recomendado: Ubuntu Server + agente
 
 Instale o Ubuntu Server 24.04 com rede funcionando, instale o Claude Code na máquina e

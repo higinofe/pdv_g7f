@@ -439,16 +439,24 @@ COMUNS="--kiosk --noerrdialogs --disable-infobars --disable-session-crashed-bubb
 CHROME="\$(command -v chromium || command -v chromium-browser || true)"
 
 if [ -n "\$CHROME" ]; then
-    # Perfil do navegador. O snap do Chromium é confinado pela interface
-    # \`home\`, que só dá acesso a arquivos NÃO ocultos do \$HOME: com
-    # --user-data-dir=~/.chromium-pdv o AppArmor nega a escrita e o navegador
-    # nem abre. Diretório sem ponto quando o binário vem do snap.
-    PERFIL="$KIOSK_HOME/.chromium-pdv"
-    case "\$CHROME" in
-        /snap/*) PERFIL="$KIOSK_HOME/chromium-pdv" ;;
-        *) [ "\$(readlink -f "\$CHROME")" = /usr/bin/snap ] && PERFIL="$KIOSK_HOME/chromium-pdv" ;;
-    esac
-    exec "\$CHROME" \$COMUNS --user-data-dir="\$PERFIL" "\$URL"
+    # Perfil do navegador — e é aqui que snap e .deb diferem.
+    #
+    # O snap é confinado pela interface \`home\`, que só dá acesso a arquivos NÃO
+    # ocultos do \$HOME: --user-data-dir=~/.chromium-pdv é negado pelo AppArmor e
+    # o navegador nem abre. A solução NÃO é usar um diretório sem ponto — é não
+    # passar a flag: o snap já mantém perfil próprio em ~/snap/chromium/, que é
+    # exatamente como o kiosk de referência roda.
+    #
+    # No .deb a flag vale a pena: fixa o perfil num caminho conhecido, separado
+    # de qualquer navegação manual feita na máquina.
+    ESNAP=0
+    case "\$CHROME" in /snap/*) ESNAP=1 ;; esac
+    [ "\$(readlink -f "\$CHROME")" = /usr/bin/snap ] && ESNAP=1
+
+    if [ "\$ESNAP" = 1 ]; then
+        exec "\$CHROME" \$COMUNS "\$URL"
+    fi
+    exec "\$CHROME" \$COMUNS --user-data-dir="$KIOSK_HOME/.chromium-pdv" "\$URL"
 elif command -v surf >/dev/null 2>&1; then
     exec surf -K "\$URL"
 else

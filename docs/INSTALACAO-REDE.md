@@ -306,7 +306,8 @@ rede plana, segmente a rede — é a mitigação que vale mais que qualquer ajus
 | Pausa da contingência | 30 s por alvo |
 | Teto de reenvio ao ERP | 20 tentativas |
 | Privilégio do terminal no banco | `SELECT, INSERT, UPDATE, DELETE` (sem DDL) |
-| Runbook de instalação de uma máquina | `INSTALACAO-CLAUDE.md` |
+| Instalar uma máquina, comando por comando | `INSTALACAO-INICIAL.md` |
+| Runbook de instalação conduzido por agente | `INSTALACAO-CLAUDE.md` |
 | Detalhes do contrato com o ERP | `INTEGRACAO-ERP.md` |
 | Arquitetura interna | `ARQUITETURA-PDV.md` |
 

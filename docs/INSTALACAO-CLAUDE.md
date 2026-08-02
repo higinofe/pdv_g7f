@@ -495,6 +495,7 @@ reinstalar **não** quebra terminais já apontados para este central.
 
 | Documento | Para quê |
 |---|---|
+| `INSTALACAO-INICIAL.md` | Os mesmos passos comando por comando, para executar à mão ou consertar |
 | `INSTALACAO-REDE.md` | Plano da loja de 1 a 5 PDVs, teste de aceitação completo, operação do dia a dia |
 | `ARQUITETURA-PDV.md` | Como o PDV funciona por dentro e as armadilhas conhecidas |
 | `INTEGRACAO-ERP.md` | Contrato com a API do ERP |

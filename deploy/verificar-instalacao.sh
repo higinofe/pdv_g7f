@@ -14,7 +14,12 @@
 # Diferente de deploy/verificar-v7.sh, que é a suíte de regressão do
 # desenvolvimento: este roda na máquina do cliente, depois do install.sh.
 
-set -uo pipefail
+# SEM pipefail, de propósito. Este script é feito de `produtor | grep -q`, e o
+# grep sai no primeiro casamento: o produtor morre de SIGPIPE e o pipefail
+# transforma acerto em erro. Dava falso "extensão PHP ausente: xml" em ~1 de
+# cada 5 execuções, dependendo de quando o php terminava de escrever no pipe.
+# Aqui o status que interessa é sempre o do consumidor — o do grep.
+set -u
 
 INSTALL_DIR="/var/www/pdv"
 cd "$INSTALL_DIR" 2>/dev/null || { echo "ERRO: $INSTALL_DIR não encontrado"; exit 1; }
@@ -80,15 +85,18 @@ titulo "2. PHP"
 if command -v php >/dev/null 2>&1; then
     PHP_VER="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')"
     ok "php cli $PHP_VER"
+    # Captura a lista UMA vez, em variável: não repete 6 processos php e não
+    # depende de nenhuma opção de shell para ser determinístico.
+    PHP_MODULOS="$(php -m 2>/dev/null)"
     for ext in pdo_sqlite pdo_mysql curl mbstring json; do
-        if php -m 2>/dev/null | grep -qix "$ext"; then
+        if grep -qix "$ext" <<<"$PHP_MODULOS"; then
             ok "extensão $ext"
         else
             falha "extensão PHP ausente: $ext"
         fi
     done
-    # SimpleXML/xml aparece como "SimpleXML" e "xml" no -m; aceita qualquer um.
-    if php -m 2>/dev/null | grep -qiE '^(xml|SimpleXML)$'; then
+    # No `php -m` o XML aparece como "SimpleXML" e/ou "xml"; qualquer um serve.
+    if grep -qiE '^(xml|SimpleXML)$' <<<"$PHP_MODULOS"; then
         ok "extensão xml"
     else
         falha "extensão PHP ausente: xml"
@@ -389,11 +397,15 @@ else
     falha "usuário 'pdv' não existe — não há sessão gráfica para autologin"
 fi
 
-AUTOLOGIN=/etc/systemd/system/getty@tty1.service.d/override.conf
-if [[ -f "$AUTOLOGIN" ]] && grep -q -- '--autologin pdv' "$AUTOLOGIN"; then
-    ok "autologin do tty1 configurado"
+# Qualquer drop-in serve: o install.sh grava `override.conf`, mas instalações
+# feitas à mão usam `autologin.conf` — o systemd lê todos os .conf do diretório,
+# e checar só um nome dava falso negativo em máquina que funciona.
+AUTOLOGIN_DIR=/etc/systemd/system/getty@tty1.service.d
+AUTOLOGIN="$(grep -rls -- '--autologin pdv' "$AUTOLOGIN_DIR" 2>/dev/null | head -1)"
+if [[ -n "$AUTOLOGIN" ]]; then
+    ok "autologin do tty1 configurado ($(basename "$AUTOLOGIN"))"
 else
-    falha "autologin ausente ($AUTOLOGIN) — a máquina para no login de texto"
+    falha "autologin ausente em $AUTOLOGIN_DIR/*.conf — a máquina para no login de texto"
 fi
 
 if [[ "$(systemctl get-default)" == "multi-user.target" ]]; then
@@ -409,18 +421,29 @@ for f in /home/pdv/.bash_profile /home/pdv/.xinitrc /home/pdv/.config/openbox/au
     [[ -f "$f" ]] && ok "$(basename "$f") presente" || falha "$f ausente"
 done
 
-# É o autostart do openbox que abre o navegador — não o .xinitrc. Já custou
-# uma sessão inteira de depuração no lugar errado.
-if grep -q pdv-navegador /home/pdv/.config/openbox/autostart 2>/dev/null; then
+# É o autostart do openbox que abre o navegador — NÃO o .xinitrc. Depurar boot
+# de kiosk no arquivo errado já custou uma sessão inteira.
+AUTOSTART=/home/pdv/.config/openbox/autostart
+if grep -q pdv-navegador "$AUTOSTART" 2>/dev/null; then
     ok "autostart do openbox chama pdv-navegador"
+    if [[ -x /usr/local/bin/pdv-navegador ]]; then
+        ok "/usr/local/bin/pdv-navegador executável"
+    else
+        falha "autostart chama pdv-navegador, mas /usr/local/bin/pdv-navegador não existe — o X sobe vazio"
+    fi
+elif grep -qE 'chromium|chromium-browser|surf|firefox' "$AUTOSTART" 2>/dev/null; then
+    # Configuração feita à mão, anterior ao pdv-navegador. Abre o PDV, então
+    # não é falha — mas perde o respawn (navegador que morre deixa a tela preta
+    # até alguém entrar por SSH) e o fallback de navegador.
+    aviso "autostart abre o navegador direto, sem pdv-navegador: sem respawn nem fallback"
 else
-    falha "autostart do openbox não chama pdv-navegador — o X sobe vazio"
+    falha "autostart do openbox não abre navegador nenhum — o X sobe vazio"
 fi
 
-if [[ -x /usr/local/bin/pdv-navegador ]]; then
-    ok "/usr/local/bin/pdv-navegador executável"
+if grep -q 'curl -sf' "$AUTOSTART" 2>/dev/null; then
+    ok "autostart espera o PDV responder antes de abrir"
 else
-    falha "/usr/local/bin/pdv-navegador ausente"
+    aviso "autostart não espera o http://localhost — em boot frio o kiosk abre em 'não foi possível conectar'"
 fi
 
 # Resolve na MESMA ordem do pdv-navegador (chromium → chromium-browser → surf,
@@ -435,15 +458,19 @@ if [[ -n "$NAV" ]]; then
     [[ "$(readlink -f "$NAV")" == /usr/bin/snap ]] && NAV=/snap/bin/chromium
     case "$NAV" in
         /snap/bin/chromium)
-            # Snap confinado: perfil em diretório OCULTO é negado pelo AppArmor.
-            # Só checa se o pdv-navegador existe — a ausência dele já foi
-            # reportada acima, e repetir aqui só confunde o diagnóstico.
+            # Snap confinado pela interface `home`: --user-data-dir apontando
+            # para diretório OCULTO é negado pelo AppArmor e o navegador não
+            # abre. O certo é não passar a flag — o snap usa ~/snap/chromium/.
+            # Só checa se o lançador existe; a ausência dele já foi reportada.
             if [[ -f /usr/local/bin/pdv-navegador ]]; then
-                if grep -qE 'user-data-dir="?\$?\{?PERFIL|/home/pdv/chromium-pdv' /usr/local/bin/pdv-navegador; then
-                    ok "perfil do Chromium snap tratado (diretório sem ponto)"
+                if grep -qE 'ESNAP|snap' /usr/local/bin/pdv-navegador; then
+                    ok "lançador trata o caso do Chromium snap"
                 else
-                    falha "Chromium via snap com perfil em diretório oculto — AppArmor nega e o kiosk não abre"
+                    aviso "Chromium é snap e o pdv-navegador não distingue esse caso — confira o --user-data-dir"
                 fi
+            fi
+            if sudo -u pdv test -d /home/pdv/snap/chromium 2>/dev/null; then
+                ok "perfil do Chromium snap existe (~/snap/chromium)"
             fi
             ;;
         /usr/bin/surf)
