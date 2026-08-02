@@ -106,6 +106,11 @@ systemctl daemon-reload
 systemctl enable getty@tty1.service
 
 echo "==> [6/6] Cron de sincronização (a cada 2 min)..."
+# O cron é instalado em TODOS os PDVs de propósito, inclusive nos terminais.
+# Quem decide se há envio ao ERP é o próprio sync.php, em runtime, pelo papel
+# do PDV (regra v7: só o central fala com a API). Não condicione a instalação
+# ao papel: ele muda pela UI (Ctrl+,) e um PDV promovido a central ficaria sem
+# sincronizar até alguém reinstalar.
 CRON_LINE="*/2 * * * * php ${PDV_DIR}/sync/sync.php >> ${PDV_DIR}/logs/sync.log 2>&1"
 # `crontab -l` retorna 1 quando o usuário ainda não tem crontab — não pode
 # derrubar o script (set -e). Capturamos o crontab atual em uma variável e

@@ -26,6 +26,20 @@ if (!is_array($itens) || count($itens) === 0) {
     Response::erro('Carrinho vazio');
 }
 
+// Item sem preço de venda não pode ser vendido: ele não soma no total e o
+// valor recebido acabaria virando troco. Bloqueia aqui também (o front já
+// avisa no F4/Finalizar) para nenhuma origem gravar venda irregular.
+$semPreco = [];
+foreach ($itens as $it) {
+    if (!is_array($it)) continue;
+    if (!((float)($it['preco_unitario'] ?? 0) > 0)) {
+        $semPreco[] = trim((string)($it['descricao'] ?? $it['produto_codigo'] ?? 'produto'));
+    }
+}
+if ($semPreco) {
+    Response::erro('Produto sem preço de venda: ' . implode(', ', $semPreco), 422);
+}
+
 $formasValidas = ['dinheiro', 'debito', 'credito', 'pix', 'outros'];
 
 // Pagamento misto: aceita `pagamentos: [{forma, valor}, ...]`. Mantém o
@@ -79,6 +93,9 @@ $op = Auth::operador();
 $cabecalho = [
     'operador_id'     => $op['id'] ?? null,
     'pdv_id'          => $pdvId,
+    // Nome ERP de QUEM VENDEU: é o ?pdv= que a API espera, e sem gravar aqui o
+    // central repassaria a venda do terminal atribuindo-a a si mesmo.
+    'pdv_nome'        => (string) Env::get('PDV_NOME', ''),
     'sessao_id'       => (int) $sessao['id'],
     'pagamentos'      => $pagamentos,                  // novo formato
     'forma_pagamento' => null,                          // o Model decide ("misto" se >1)

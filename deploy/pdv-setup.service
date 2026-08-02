@@ -1,16 +1,18 @@
 [Unit]
 # Service que roda o install.sh do PDV no PRIMEIRO BOOT depois do autoinstall.
 # Estratégia: o autoinstall do subiquity só monta a base Ubuntu Server (rápido,
-# sem dependência de internet pesada). Quando o PDV reinicia pela primeira vez,
-# este service termina o trabalho: instala nginx/PHP/Chromium, monta kiosk, etc.
+# sem depender da rede do cliente). Quando o PDV reinicia pela primeira vez,
+# este service termina o trabalho: instala nginx/PHP/MariaDB, monta o kiosk,
+# agenda o cron do ERP.
 #
 # Vantagens vs rodar tudo em late-commands:
 #   - Se quebrar, o Ubuntu boota normalmente → SSH disponível pra debugar
-#     (journalctl -u pdv-setup, systemctl status pdv-setup).
-#   - O instalador finaliza rapidinho, não pendura no install grande.
+#     (journalctl -u pdv-setup, systemctl status pdv-setup, /var/log/pdv-setup.log).
+#   - O instalador do Ubuntu termina rápido, não pendura na instalação grande.
 #   - Idempotente: ConditionPathExists garante que só roda uma vez.
 
-Description=PDV first-boot setup (instala nginx, PHP, Chromium kiosk)
+Description=PDV first-boot setup (nginx, PHP, MariaDB, kiosk)
+Documentation=file:/var/www/pdv/deploy/IMAGEM-BOOTAVEL.md
 After=network-online.target
 Wants=network-online.target
 ConditionPathExists=!/var/lib/pdv-setup.done
@@ -18,16 +20,28 @@ ConditionPathExists=!/var/lib/pdv-setup.done
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# Roda o install.sh, cria o marker no sucesso, ou guarda o erro pra debug.
+# O marcador é criado ANTES do reboot e só no sucesso. Se o install.sh falhar,
+# o marcador não existe e o service tenta de novo no próximo boot — mas sem
+# reiniciar em loop, porque o reboot também só acontece no sucesso. Foi assim
+# que a v6 entrou em loop no cliente: o download estourava o timeout, o
+# marcador nunca aparecia e a máquina reiniciava eternamente.
 ExecStart=/bin/bash -c '\
-    set -e ; \
-    /bin/bash /var/www/pdv/deploy/install.sh /var/www/pdv 2>&1 | tee /var/log/pdv-setup.log ; \
-    touch /var/lib/pdv-setup.done ; \
-    systemctl reboot \
+    set -o pipefail ; \
+    if /bin/bash /var/www/pdv/deploy/install.sh /var/www/pdv 2>&1 | tee /var/log/pdv-setup.log ; then \
+        touch /var/lib/pdv-setup.done ; \
+        systemctl reboot ; \
+    else \
+        echo "PDV: instalacao FALHOU. Log em /var/log/pdv-setup.log." | tee -a /var/log/pdv-setup.log ; \
+        echo "PDV: a maquina segue acessivel por SSH (usuario manutencao)." | tee -a /var/log/pdv-setup.log ; \
+        exit 1 ; \
+    fi \
 '
 StandardOutput=journal+console
 StandardError=journal+console
-TimeoutStartSec=30min
+# Com o repositório offline embutido na ISO a instalação leva ~5 min. A folga
+# grande cobre o caso de a ISO ter sido gerada sem os pacotes e o apt precisar
+# baixar tudo por uma rede ruim — cenário em que a v6 morria em 30 min.
+TimeoutStartSec=90min
 
 [Install]
 WantedBy=multi-user.target

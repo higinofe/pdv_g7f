@@ -12,7 +12,11 @@ use App\Models\Caixa;
  * completo gravado em `sessoes_caixa.dados_fechamento`.
  *
  * Endpoint esperado no ERP: POST /api/pdv/fechamentos?pdv=<nome>
- * Idempotência: campo `uuid` no payload (derivado do id local + pdv_id).
+ * Idempotência: campo `uuid` no payload, lido de `sessoes_caixa.uuid` — gerado
+ * na abertura da sessão e imutável. O snapshot é regenerado a cada tentativa
+ * (ver executarUma), então o uuid NÃO pode depender do id da linha: era assim
+ * antes da Fase 8, e o central recalculava um uuid diferente para o mesmo
+ * fechamento depois da replicação.
  */
 class FechamentoSync
 {
@@ -38,6 +42,11 @@ class FechamentoSync
         // (ex.: novas chaves obrigatórias no contrato do ERP) entram em vigor
         // sem precisar reabrir e refechar o caixa. Também atualiza o dado
         // armazenado para auditoria pontual.
+        //
+        // Regenerar é seguro para a idempotência porque o `uuid` sai da coluna da
+        // sessão, não do id da linha: o valor é o mesmo em qualquer banco e em
+        // qualquer tentativa. Antes da Fase 8 não era, e este regenerar era
+        // justamente o que trocava a chave do fechamento no caminho.
         $payload = Caixa::snapshotFechamento($sessaoId);
         $pdo->prepare('UPDATE sessoes_caixa SET dados_fechamento = ? WHERE id = ?')
             ->execute([
@@ -47,7 +56,9 @@ class FechamentoSync
 
         $endpoint = (string) Env::get('ENDPOINT_FECHAMENTOS', '/fechamentos');
         $erp = new ErpClient();
-        $resp = $erp->post($endpoint, $payload);
+        // Fechamento de terminal reenviado pelo central precisa chegar ao ERP
+        // com o ?pdv= da origem — o uuid identifica o fechamento, não o PDV.
+        $resp = $erp->post($endpoint, $payload, ErpClient::queryOrigem($payload['pdv_nome'] ?? null, $payload['pdv_id'] ?? null));
 
         if ($resp['erro']) {
             Caixa::registrarFalhaEnvio($sessaoId, $resp['erro']);

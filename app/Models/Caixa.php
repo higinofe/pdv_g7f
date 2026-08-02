@@ -2,6 +2,7 @@
 namespace App\Models;
 
 use App\Helpers\Database;
+use App\Helpers\Logger;
 
 /**
  * Sessão de caixa (abertura/fechamento) e movimentos manuais (sangria/reforço).
@@ -20,7 +21,95 @@ class Caixa
         );
         $stmt->execute([$pdvId, 'aberta']);
         $row = $stmt->fetch();
+
+        // Terminal online: mantém um espelho da sessão no SQLite local, para que
+        // uma queda do central no meio do turno não deixe o operador sem caixa
+        // aberto. É de propósito que isto viva aqui: sessaoAberta() é chamada no
+        // polling de status, na venda, no movimento e no fechamento, então o
+        // espelho fica fresco sem precisar de rotina própria.
+        if ($row && Database::modo() === Database::MODO_CLIENTE_ONLINE) {
+            self::espelharSessao($row);
+        }
+
         return $row ?: null;
+    }
+
+    /**
+     * Copia a sessão aberta do central para o SQLite local.
+     *
+     * O espelho recebe id LOCAL próprio e guarda o id do central em
+     * `sessao_central_id`. Espelhar com o mesmo id sobrescreveria sessões locais
+     * legítimas — os autoincrementais dos dois bancos colidem (medido: local
+     * 1..13, central 1..1) e um PDV que já operou em standalone tem histórico
+     * real nessa faixa. Quem traduz na volta é o OutboxSync.
+     *
+     * Silencioso por natureza: falhar em espelhar não pode derrubar uma venda.
+     * O custo de não ter espelho é voltar ao comportamento antigo (409 na queda).
+     */
+    private static function espelharSessao(array $sessao): void
+    {
+        try {
+            $local = Database::pdoLocal();
+            $centralId = (int) $sessao['id'];
+
+            $stmt = $local->prepare('SELECT id FROM sessoes_caixa WHERE sessao_central_id = ? LIMIT 1');
+            $stmt->execute([$centralId]);
+            $idEspelho = $stmt->fetchColumn();
+
+            if ($idEspelho !== false) {
+                // Já existe: só atualiza o que pode ter mudado.
+                $local->prepare(
+                    'UPDATE sessoes_caixa
+                        SET valor_abertura = ?, observacao = ?, operador_id = ?, aberto_em = ?
+                      WHERE id = ?'
+                )->execute([
+                    $sessao['valor_abertura'],
+                    $sessao['observacao'],
+                    $sessao['operador_id'],
+                    $sessao['aberto_em'],
+                    (int) $idEspelho,
+                ]);
+                return;
+            }
+
+            // Não pode haver DUAS sessões abertas para o mesmo PDV no local — o
+            // índice único rejeitaria. Se existe uma aberta que não é espelho
+            // desta, é caixa local não fechado (tipicamente resquício de operação
+            // standalone) e precisa de intervenção humana: não dá para adivinhar
+            // qual das duas é a verdadeira.
+            $stmt = $local->prepare(
+                "SELECT id FROM sessoes_caixa
+                  WHERE pdv_id = ? AND status = 'aberta' AND COALESCE(sessao_central_id,0) <> ?
+                  LIMIT 1"
+            );
+            $stmt->execute([$sessao['pdv_id'], $centralId]);
+            if (($conflito = $stmt->fetchColumn()) !== false) {
+                Logger::alerta('Espelho de sessão não criado: há caixa local aberto conflitante', [
+                    'sessao_local_id'   => (int) $conflito,
+                    'sessao_central_id' => $centralId,
+                    'pdv_id'            => $sessao['pdv_id'],
+                    'acao'              => 'feche o caixa local pendente para habilitar a contingência',
+                ]);
+                return;
+            }
+
+            $local->prepare(
+                "INSERT INTO sessoes_caixa
+                    (pdv_id, pdv_nome, sessao_central_id, operador_id, valor_abertura,
+                     observacao, aberto_em, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 'aberta')"
+            )->execute([
+                $sessao['pdv_id'],
+                $sessao['pdv_nome'] ?? null,
+                $centralId,
+                $sessao['operador_id'],
+                $sessao['valor_abertura'],
+                $sessao['observacao'],
+                $sessao['aberto_em'],
+            ]);
+        } catch (\Throwable $e) {
+            Logger::alerta('Falha ao espelhar sessão de caixa', ['erro' => $e->getMessage()]);
+        }
     }
 
     public static function porId(int $id): ?array
@@ -36,11 +125,26 @@ class Caixa
         if (self::sessaoAberta($pdvId)) {
             throw new \RuntimeException('Já existe um caixa aberto para este PDV');
         }
+        // pdv_nome (nome ERP) fica na sessão para o fechamento poder ser
+        // repassado ao ERP atribuído ao terminal que operou o caixa, e não ao
+        // central que fez o envio.
+        // O uuid do fechamento nasce AQUI, junto com a sessão, e não na hora de
+        // enviar: é o que o torna imutável quando a sessão é replicada pro
+        // central com id novo. Ver uuidPorSessao() para o que isso corrigiu.
         $stmt = Database::pdo()->prepare(
-            'INSERT INTO sessoes_caixa (pdv_id, operador_id, valor_abertura, observacao)
-             VALUES (?, ?, ?, ?)'
+            'INSERT INTO sessoes_caixa (pdv_id, pdv_nome, operador_id, valor_abertura, observacao, uuid)
+             VALUES (?, ?, ?, ?, ?, ?)'
         );
-        $stmt->execute([$pdvId, $operadorId, $valorAbertura, $observacao]);
+        $stmt->execute([
+            $pdvId,
+            (string) \App\Helpers\Env::get('PDV_NOME', ''),
+            $operadorId,
+            $valorAbertura,
+            $observacao,
+            // Mesmo gerador do uuid das vendas, de propósito: as duas chaves de
+            // idempotência do contrato saem do mesmo lugar e não divergem.
+            Venda::gerarUuid(),
+        ]);
         return (int) Database::pdo()->lastInsertId();
     }
 
@@ -239,9 +343,19 @@ class Caixa
         }
 
         return [
-            'uuid'              => self::uuidPorSessao($sessaoId, (string) $sessao['pdv_id']),
+            // Vem da COLUNA, gravada na abertura da sessão. O fallback cobre
+            // sessões anteriores ao backfill e devolve a MESMA fórmula legada
+            // que já foi enviada ao ERP naqueles fechamentos.
+            'uuid'              => ((string) ($sessao['uuid'] ?? '')) !== ''
+                ? (string) $sessao['uuid']
+                : self::uuidPorSessao($sessaoId, (string) $sessao['pdv_id']),
             'pdv_id'            => $sessao['pdv_id'],
-            'pdv_nome'          => (string) \App\Helpers\Env::get('PDV_NOME', ''),
+            // Nome ERP da SESSÃO, não do PDV que está enviando: quando o
+            // central repassa o fechamento de um terminal, o Env local seria o
+            // nome errado. Cai no Env só para sessões antigas, sem a coluna.
+            'pdv_nome'          => (string) ($sessao['pdv_nome'] ?? '') !== ''
+                ? (string) $sessao['pdv_nome']
+                : (string) \App\Helpers\Env::get('PDV_NOME', ''),
             'sessao' => [
                 'id_local'              => (int) $sessao['id'],
                 'aberto_em'             => $sessao['aberto_em'],
@@ -272,7 +386,24 @@ class Caixa
         ];
     }
 
-    /** UUID v4 estável por sessão (idempotência no ERP). */
+    /**
+     * Fórmula ANTIGA do uuid do fechamento (determinística por pdv + id da
+     * sessão). Mantida só para o BACKFILL e para o fallback de sessões
+     * anteriores a ele: o valor gerado aqui é o mesmo que o ERP já recebeu nos
+     * fechamentos daquelas sessões, então nada que já foi transmitido troca de
+     * chave.
+     *
+     * NÃO usar para sessões novas — elas recebem uuid aleatório em abrir().
+     * O determinismo aqui era o defeito, não a virtude: o id vem do banco que
+     * estiver primário, então
+     *
+     *   - o MESMO fechamento saía com uuid diferente depois de a sessão ser
+     *     replicada pro central (que atribui id novo) → duplicata no ERP,
+     *     exatamente no caso em que a idempotência precisava funcionar;
+     *   - fechamentos DIFERENTES colidiam quando um id local coincidia com um
+     *     id central do mesmo PDV (medido: local 1..13, central 1..1) → o ERP
+     *     respondia 200 com o fechamento antigo e o novo desaparecia sem erro.
+     */
     public static function uuidPorSessao(int $sessaoId, string $pdvId): string
     {
         $bytes = hash('sha256', "pdv-{$pdvId}-fechamento-{$sessaoId}", true);

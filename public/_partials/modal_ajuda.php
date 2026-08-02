@@ -38,6 +38,8 @@
                         <dt><kbd>Ctrl</kbd>+<kbd>D</kbd></dt>  <dd>Aplicar desconto</dd>
                         <dt><kbd>Ctrl</kbd>+<kbd>R</kbd></dt>  <dd>Reiniciar caixa (troca de operador, mantém o caixa aberto)</dd>
                         <dt><kbd>Ctrl</kbd>+<kbd>O</kbd></dt>          <dd>Sincronizar operadores com o ERP <small>(senha admin)</small></dd>
+                        <dt><kbd>Ctrl</kbd>+<kbd>U</kbd></dt>          <dd>Atualizar preços dos produtos <small>(recarrega o catálogo do ERP e reprecifica o cupom)</small></dd>
+                        <dt><kbd>Ctrl</kbd>+<kbd>J</kbd></dt>          <dd>Vendas não aceitas pelo ERP <small>(ver motivo e reenviar — senha admin)</small></dd>
                         <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd></dt> <dd>Alterar a senha do administrador</dd>
                         <dt><kbd>Ctrl</kbd>+<kbd>,</kbd></dt>  <dd>Configurações da integração <small>(senha admin)</small></dd>
                         <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd></dt>  <dd>Reiniciar / Desligar o computador</dd>

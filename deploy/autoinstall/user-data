@@ -1,67 +1,105 @@
 #cloud-config
-# Ubuntu 22.04 Autoinstall — instala APENAS a base. O PDV (nginx + PHP +
-# Chromium kiosk) é instalado depois pelo systemd pdv-setup.service no
-# primeiro boot. Estratégia mais robusta: se algo quebrar no install do
-# PDV, a base Ubuntu já está pronta e dá pra acessar via SSH pra debugar.
+# ============================================================================
+# Ubuntu 22.04 Autoinstall — PDV v7
+#
+# INSTALAÇÃO TOTALMENTE SEM PAUSA. Dá boot no pendrive e não pergunta nada:
+# nem IP, nem teclado, nem disco, nem usuário. O IP vem por DHCP e o hostname
+# é derivado do MAC no primeiro boot (pdv-XXXXXX), então dois PDVs na mesma
+# rede não colidem sem precisar de uma ISO por máquina.
+#
+# ⚠️  APAGA O DISCO da máquina alvo, sem confirmação. É o comportamento
+#     pedido (instalação automática) — o menu do grub avisa e tem uma opção
+#     de saída para quem deu boot por engano.
+#
+# Divisão de trabalho:
+#   - Aqui (subiquity): apenas a base Ubuntu Server. Rápido e pouco
+#     dependente de rede.
+#   - No 1º boot (pdv-setup.service → install.sh): nginx, PHP, MariaDB,
+#     Xorg e o kiosk. Os pacotes vêm do repositório OFFLINE embutido na ISO
+#     (/var/www/pdv/deploy/pacotes), com a rede só como fallback.
+# ============================================================================
 
 autoinstall:
   version: 1
 
-  # Apenas REDE e IDENTIDADE são interativos. Assim cada PDV pode ter um
-  # IP (estático ou DHCP) e um hostname diferentes na mesma rede, sem
-  # precisar gerar uma ISO específica por máquina. O resto continua
-  # totalmente automático (sem perguntar teclado/idioma/disco).
-  interactive-sections:
-    - network
-    - identity
+  # SEM interactive-sections. Na v6 havia `network` e `identity` aqui, o que
+  # parava a instalação em duas telas — era onde se digitava o IP. Agora o
+  # endereço é sempre dinâmico (DHCP) e nada é perguntado.
 
-  # Não atualizar o instalador (mais rápido, sem prompt de confirmação).
+  # Não atualizar o instalador (mais rápido, e sem prompt de confirmação).
   refresh-installer:
     update: no
 
   locale: pt_BR.UTF-8
 
-  # IMPORTANTE: subiquity 22.04 NÃO reconhece "abnt2" como variant para
-  # layout "br" (erro de install.unknown.crash). Layout `br` sozinho já
-  # mapeia pra ABNT2 fisicamente — variant em branco é o jeito certo.
+  # IMPORTANTE: o subiquity do 22.04 NÃO reconhece "abnt2" como variant do
+  # layout "br" (quebra com install.unknown.crash). O layout `br` sozinho já
+  # mapeia o ABNT2 fisicamente — variant em branco é o jeito certo.
   keyboard:
     layout: br
     variant: ""
 
-  # DHCP em qualquer interface ethernet.
+  # DHCP em qualquer interface cabeada. `en*` cobre o padrão previsível
+  # (enp0s3, eno1…) e `eth*` cobre placas antigas/VMs com nomes legados.
+  # optional: true impede que o boot fique 2 min esperando "network online"
+  # se o cabo estiver desconectado na hora da instalação.
   network:
     version: 2
     ethernets:
-      any:
+      cabeada:
         match:
           name: "en*"
         dhcp4: true
         dhcp6: false
+        optional: true
+      legada:
+        match:
+          name: "eth*"
+        dhcp4: true
+        dhcp6: false
+        optional: true
 
-  # Usuário de manutenção (não é o kiosk — o kiosk é criado pelo install.sh).
-  # Hash abaixo é da senha 'manutencao'. TROQUE em produção com:
+  # Mirror brasileiro fixo. O default (archive.ubuntu.com) foi medido a
+  # ~7,5 KB/s na rede de uma das lojas — 58 MB de pacotes levariam ~2 h e
+  # estouravam o timeout do first-boot. O br.archive é ~4,5× mais rápido.
+  # geoip desligado justamente para não voltar ao mirror ruim.
+  apt:
+    geoip: false
+    preserve_sources_list: false
+    primary:
+      - arches: [amd64]
+        uri: "http://br.archive.ubuntu.com/ubuntu"
+
+  # Usuário de manutenção (NÃO é o kiosk — o kiosk `pdv` é criado pelo
+  # install.sh). Hash da senha 'manutencao'. TROQUE em produção:
   #   mkpasswd -m sha-512 'sua-senha-forte'
+  # O hostname aqui é só o inicial; o install.sh troca para pdv-<mac> no
+  # primeiro boot (mantendo /etc/hosts coerente).
   identity:
     hostname: pdv
     realname: PDV Manutencao
     username: manutencao
     password: "$6$rounds=4096$xnT0DCQRG2QHfvLn$M4mO0eyKkBzLPpwxh1RtkM5e8ChvuyOuxn0gvtNzIvWXk5GxnYTUM2KhQu0KqW2gK/RTLLOM9HF6mvbiHFOM/."
 
-  # SSH ATIVO — pra você conseguir entrar depois do install e debugar caso
-  # o pdv-setup.service falhe. Sem isso, fica preso ao console.
+  # SSH ATIVO — é o caminho de debug se o pdv-setup.service falhar. Sem isso
+  # sobra apenas o console físico.
   ssh:
     install-server: true
     allow-pw: true
 
-  # Particionamento totalmente automático — ext4 simples, sem LVM/encryption.
+  # Particionamento automático, ext4 simples, sem LVM/criptografia.
+  # `match: size: largest` evita escolher o próprio pendrive de instalação
+  # em máquinas onde ele apareça como candidato.
   storage:
     layout:
       name: direct
+      match:
+        size: largest
 
   timezone: America/Sao_Paulo
 
-  # Só o essencial — o resto é instalado depois pelo pdv-setup.service.
-  # `git` entra aqui pra ficar pronto pro fluxo: ssh → cd /var/www/pdv → git pull
+  # Só o essencial. O resto entra no 1º boot, do repositório offline da ISO.
+  # `git` fica pronto para o fluxo ssh → cd /var/www/pdv → git pull.
   packages:
     - curl
     - ca-certificates
@@ -70,19 +108,48 @@ autoinstall:
     - openssh-server
     - git
 
-  # 1) Copia o projeto pra dentro do target
-  # 2) Copia o systemd unit do PDV
-  # 3) Habilita esse unit pra rodar no próximo boot
-  # Quando a VM reiniciar, o pdv-setup.service vai rodar install.sh e
-  # depois fazer outro reboot pra subir já no modo kiosk.
+  # Marcador no log do instalador, útil para saber que o autoinstall foi lido.
+  #
+  # ⚠️  CADA ITEM AQUI (e em late-commands) TEM DE SER UMA STRING. O subiquity
+  #     valida com o schema {"type": ["string", "array"]}. Um comando escrito
+  #     SEM ASPAS que contenha ": " (dois-pontos + espaço) deixa de ser string:
+  #     o YAML o transforma em dicionário e a instalação morre logo no começo
+  #     com "Malformed autoinstall in 'early-commands' section". Foi exatamente
+  #     isso que inutilizou a primeira ISO v7 (a mensagem tinha um ':' depois
+  #     de "autoinstall"). Mantenha as aspas simples em volta do comando.
+  early-commands:
+    - 'echo "==== PDV v7 autoinstall - base do Ubuntu agora, PDV no 1o boot ===="'
+
   late-commands:
+    # 1) Projeto para dentro do sistema instalado (inclui o repo offline de
+    #    pacotes em deploy/pacotes).
     - "mkdir -p /target/var/www"
-    - "cp -r /cdrom/pdv /target/var/www/pdv"
+    - "cp -a /cdrom/pdv /target/var/www/pdv"
+
+    # 2) Ajustes de apt que valem para o 1º boot e para a vida da máquina:
+    #    sem traduções (~150 MB inúteis), IPv4 forçado (IPv6 quebrado em
+    #    algumas lojas dá timeout longo) e sem pacotes recomendados.
+    - |
+      cat > /target/etc/apt/apt.conf.d/99-pdv-speed <<'EOF'
+      Acquire::Languages "none";
+      Acquire::ForceIPv4 "true";
+      APT::Install-Recommends "false";
+      APT::Get::Assume-Yes "true";
+      EOF
+
+    # 3) Repositório offline embutido na ISO, com prioridade sobre a rede.
+    #    Só entra se o build embutiu os pacotes (deploy/pacotes/deb/Packages.gz).
+    - |
+      if [ -f /target/var/www/pdv/deploy/pacotes/deb/Packages.gz ]; then
+        echo 'deb [trusted=yes] file:/var/www/pdv/deploy/pacotes/deb ./' \
+          > /target/etc/apt/sources.list.d/pdv-offline.list
+        printf 'Package: *\nPin: origin ""\nPin-Priority: 1100\n' \
+          > /target/etc/apt/preferences.d/99-pdv-offline
+      fi
+
+    # 4) O service que termina a instalação no primeiro boot.
     - "cp /target/var/www/pdv/deploy/pdv-setup.service /target/etc/systemd/system/pdv-setup.service"
     - "curtin in-target --target=/target -- systemctl enable pdv-setup.service"
 
-  # Reboot direto após o install — o pdv-setup.service vai rodar no boot.
+  # Reboot direto: o pdv-setup.service assume no próximo boot.
   shutdown: reboot
-
-  early-commands:
-    - echo "==== PDV autoinstall iniciando (instala so base; PDV vem no 1o boot) ===="

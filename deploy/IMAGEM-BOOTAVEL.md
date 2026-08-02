@@ -1,205 +1,225 @@
-# Imagem bootável do PDV — passo a passo
+# Imagem bootável do PDV — ISO v7
 
-Três caminhos. Em ordem de menor → maior esforço.
+A partir da v7 a ISO é **boot e esquece**: dá boot no pendrive e, sem nenhuma
+pergunta, a máquina termina instalada, configurada e com o PDV abrindo em tela
+cheia. Não há mais a tela pedindo IP — o endereço vem por DHCP.
 
-> A VM atual já está **resetada** (DB virgem, logs limpos) e contém os scripts
-> em `/var/www/pdv/deploy/`. As três opções partem desse estado.
+> ⚠️ **A instalação APAGA O DISCO da máquina alvo**, sem confirmação. É o preço
+> de ser automática. O menu do grub avisa e tem uma entrada
+> *"Cancelar instalacao (desligar)"* para quem deu boot no pendrive por engano;
+> o timeout é de 10 s.
 
 ---
 
-## Opção A — OVA (VirtualBox export)  ★ mais rápido, vale para PoC
+## O que a v7 mudou
 
-Resultado: arquivo `.ova` que qualquer máquina com VirtualBox importa e roda
-exatamente como esta VM. **Só serve se o cliente vai rodar em VM.**
+| | v6 | v7 |
+|---|---|---|
+| Pausa pedindo IP e usuário | 2 telas interativas | **nenhuma** — DHCP |
+| Nome da máquina | todas `pdv` | `pdv-<mac>`, único por máquina |
+| Pacotes | baixados no 1º boot (~300 MB) | **embutidos na ISO** (~320 MB de .deb) |
+| Navegador do kiosk | `chromium-browser` = snap de 300 MB | Chromium **.deb**, com `surf` de reserva |
+| Mirror | `archive.ubuntu.com` | `br.archive.ubuntu.com`, sem traduções |
+| Cron do ERP | **não era instalado** | instalado (a cada 2 min) |
+| Resolução do kiosk | quebrava em 800x600 | modo 1368x768 aplicado no boot |
+| Timeout do 1º boot | 30 min → estourava | 90 min, e sem loop de reboot |
+| Credenciais no arquivo | `config/.env` do build ia dentro da ISO | excluído do build |
 
-No host (Windows):
+O motivo de quase toda essa lista: a v6 **não subia** na loja. O primeiro boot
+tentava baixar o snap do Chromium por um link de 7,5 KB/s, estourava o timeout
+do `pdv-setup.service`, o marcador de conclusão nunca era criado e a máquina
+reiniciava em loop. Com os pacotes dentro da ISO, o primeiro boot não usa rede
+para instalar nada.
+
+---
+
+## Gerar a ISO (na máquina de build)
+
+```bash
+# 1. Repositório APT offline (só precisa rodar quando mudar a lista de pacotes)
+sudo bash deploy/baixar-pacotes.sh
+
+# 2. A ISO. Reaproveita a v6 como base — não baixa o Ubuntu de novo.
+sudo bash deploy/build-iso.sh v7
+```
+
+O `build-iso.sh` chama o `baixar-pacotes.sh` sozinho se o repositório offline
+não existir. No fim ele imprime o SHA-256 e o link de download na rede local.
+
+### Pré-requisitos do build
+
+```bash
+apt install -y xorriso p7zip-full rsync apt-utils python3-yaml python3-jsonschema
+```
+
+Espaço em disco: ~2× o tamanho da ISO base (o script confere antes e aborta com
+instrução se faltar). Uma ISO antiga a mais em `deploy/` custa 2 GB.
+
+### O que cada script faz
+
+| Script | Papel |
+|---|---|
+| `deploy/baixar-pacotes.sh` | Baixa os `.deb` (com dependências) e indexa como repositório `file:`. Roda **só na build**, nunca no cliente |
+| `deploy/build-iso.sh` | Extrai a ISO base, atualiza a árvore do PDV, embute os pacotes, ajusta o grub e reempacota |
+| `deploy/autoinstall/user-data` | Receita do subiquity: nada interativo, DHCP, disco automático |
+| `deploy/autoinstall/validar-user-data.py` | Valida o `user-data` contra o schema real do subiquity. Roda no início do build |
+| `deploy/pdv-setup.service` | No 1º boot, chama o `install.sh` e reinicia no sucesso |
+| `deploy/install.sh` | Instala e configura tudo: nginx, PHP, MariaDB, kiosk, cron |
+
+#### Conferências automáticas
+
+Três falhas passadas viraram teste, e o build reclama se voltarem a acontecer:
+
+- `baixar-pacotes.sh` monta um `dpkg/status` sintético com os pacotes que a ISO
+  instala e **simula a instalação offline**. Se faltar dependência, aparece na
+  build — não na loja. (Foi assim que se descobriu que subtrair pacotes da base
+  *por nome* quebrava o `sqlite3`, que exige a versão exata do `libsqlite3-0`.)
+- `build-iso.sh` recusa a ISO se o `user-data` voltar a ter
+  `interactive-sections`, e avisa se o `config/.env` do build entrar na imagem.
+- `build-iso.sh` valida o `user-data` **contra o schema real do subiquity**
+  (`deploy/autoinstall/subiquity-schema.json`) antes de extrair a ISO, e de novo
+  na cópia que vai dentro da imagem. A primeira ISO v7 foi gravada e levada até
+  a loja só para morrer em *"Malformed autoinstall in `early-commands` section"*:
+  um comando sem aspas com `": "` no meio, que o YAML converte em dicionário em
+  vez de string. Agora isso falha na build, em milissegundos.
+
+##### Atualizando o schema do subiquity
+
+O `subiquity-schema.json` foi extraído do próprio instalador que vai na ISO
+(subiquity 24.08.1, do Ubuntu 22.04.5). Só precisa ser regerado se a **ISO base
+do Ubuntu** mudar de versão:
+
+```bash
+# 1. Montar a ISO base → o squashfs do instalador → o snap do subiquity
+sudo mount -o loop,ro deploy/PDV-instalador-v6.iso /mnt/iso
+sudo mount -o loop,ro /mnt/iso/casper/ubuntu-server-minimal.ubuntu-server.installer.squashfs /mnt/sq
+sudo mount -o loop,ro /mnt/sq/var/lib/snapd/seed/snaps/subiquity_*.snap /mnt/sub
+
+# 2. O subiquity só roda a partir da própria raiz e quer escrever nela;
+#    daí a raiz de symlinks num diretório gravável.
+mkdir -p /tmp/subroot && ln -s /mnt/sub/* /tmp/subroot/
+cd /tmp/subroot
+PYTHONPATH=/mnt/sub/lib/python3.10/site-packages:/mnt/sub/usr/lib/python3/dist-packages \
+    python3 -m subiquity.cmd.schema > /var/www/pdv/deploy/autoinstall/subiquity-schema.json
+
+# 3. Desmontar (de dentro para fora)
+sudo umount /mnt/sub /mnt/sq /mnt/iso
+```
+
+Precisa de `python3-jsonschema` e `python3-yaml` na máquina de build — sem eles o
+validador avisa em voz alta que a conferência de schema **não** foi feita (as
+regras estruturais continuam valendo).
+
+### Variáveis úteis
+
+```bash
+SEM_PACOTES=1 sudo bash deploy/build-iso.sh v7    # ISO menor, instala com rede
+PPA_CHROMIUM=0 sudo bash deploy/baixar-pacotes.sh # sem Chromium, só surf
+BASE_ISO=/path/ubuntu-22.04.5-live-server-amd64.iso sudo bash deploy/build-iso.sh
+```
+
+---
+
+## Gravar e instalar
+
+1. **Gravar o pendrive** — [Rufus](https://rufus.ie) com modo *DD Image*, ou:
+   ```bash
+   sudo dd if=deploy/PDV-instalador-v7.iso of=/dev/sdX bs=4M status=progress oflag=sync
+   ```
+   Confira o SHA-256 antes (`sha256sum -c PDV-instalador-v7.iso.sha256`).
+
+2. **Bootar** a máquina pelo pendrive (F12 / DEL no boot).
+
+3. **Esperar.** Duas fases, sem intervenção:
+   - Base do Ubuntu (~5 min) → reinicia sozinho
+   - `pdv-setup.service` instala o PDV a partir dos pacotes da ISO (~5 min) →
+     reinicia sozinho
+   - Sobe no kiosk com o PDV em tela cheia
+
+Total: **~10 a 15 min**. Se a tela ficar no console em vez do PDV, veja
+*Diagnóstico* abaixo.
+
+---
+
+## Depois de instalar
+
+| | |
+|---|---|
+| PDV | abre sozinho em tela cheia (`http://localhost`) |
+| Acesso pela rede | `http://<ip-da-maquina>` |
+| Nome da máquina | `pdv-<6 dígitos do MAC>` |
+| Operadores | `admin` / `4578` · `caixa1` / `1234` |
+| Senha admin (Ctrl+,) | `admin` — troque com Ctrl+Shift+A |
+| Configurar o ERP | Ctrl+, dentro do PDV, ou `sudo pdv-config` por SSH |
+| Manutenção | SSH como `manutencao` (senha definida no `user-data`) |
+| Sair do kiosk | Ctrl+Alt+F2 → login `manutencao` |
+| Sync com o ERP | cron do `www-data`, a cada 2 min |
+
+**Troque a senha de manutenção antes de gerar ISOs para cliente.** O hash em
+`deploy/autoinstall/user-data` é da senha `manutencao`:
+
+```bash
+mkpasswd -m sha-512 'sua-senha-forte'   # cole em identity.password
+```
+
+### Configuração de rede da loja
+
+Ver `docs/INSTALACAO-REDE.md`. Em resumo: o primeiro PDV instalado é o
+**central**, e o IP dele precisa ser estável (reserva no DHCP do roteador é o
+caminho mais simples). Os demais viram terminais apontando para esse IP.
+
+---
+
+## Diagnóstico
+
+O primeiro boot deixa rastro em dois lugares:
+
+```bash
+systemctl status pdv-setup          # rodou? falhou?
+cat /var/log/pdv-setup.log          # saída completa do install.sh
+journalctl -u pdv-setup -b          # o mesmo, pelo journal
+```
+
+| Sintoma | Onde olhar |
+|---|---|
+| Console de login em vez do PDV | `systemctl status pdv-setup`. Se falhou, o log diz em qual passo |
+| PDV abre mas em resolução errada | `~pdv/.config/openbox/autostart` — bloco `ajustar_resolucao` |
+| Tela do navegador em branco | `systemctl status nginx php8.1-fpm` e `curl -I http://localhost` |
+| Nada abre, X não sobe | logue no tty2 e rode `startx` como `pdv` para ver o erro |
+| Kiosk abriu, mas sem Chromium | `command -v chromium surf` — o fallback é o surf |
+
+O kiosk tem respawn: se o navegador morrer, ele volta em 2 s. Quem lança é o
+`~pdv/.config/openbox/autostart` (**não** o `.xinitrc`, que só sobe o openbox).
+
+---
+
+## Alternativas à ISO
+
+Continuam válidas para casos específicos:
+
+### OVA (VirtualBox) — só se o cliente roda em VM
 
 ```powershell
-# 1. Desliga a VM (do PDV)
 VBoxManage controlvm "PDV" poweroff
-
-# 2. Exporta como OVA (em formato OVA padrão, comprimido)
 VBoxManage export "PDV" --output "C:\PDV.ova" --options manifest,nomacs
-
-# 3. Para usar em outra máquina:
-#    VirtualBox → Arquivo → Importar appliance → C:\PDV.ova
 ```
 
-Tempo: ~5 min. Tamanho típico: 2–4 GB.
+Clona o estado exato de uma VM já boa — útil quando a rede do cliente é ruim
+demais até para copiar a ISO. Rode `sudo bash deploy/reset.sh` antes de exportar.
 
-Para reset garantido antes do export, dentro da VM:
+### Imagem `.img` por `dd` — só em hardware idêntico
 
-```bash
-sudo bash /var/www/pdv/deploy/reset.sh   # opcional, ver script
-sudo shutdown -h now
+```powershell
+VBoxManage clonemedium disk "disco-da-vm.vdi" "C:\PDV.img" --format RAW
 ```
 
----
+Grava com Rufus em modo DD. Sem ajuste de hardware no boot: se o firmware ou os
+drivers diferirem, não sobe. Para produção, prefira a ISO.
 
-## Opção B — Imagem .img clonada via `dd`  ★ deploy físico se hardware idêntico
-
-Resultado: imagem binária do disco da VM. Flasha em pendrive com
-[Rufus](https://rufus.ie) ou `dd`, conecta no PC do cliente, dá boot e pronto.
-
-> ⚠️ Só funciona em hardware **igual ou compatível** (firmware UEFI/BIOS,
-> arquitetura, drivers). Não há ajuste de hardware no boot.
-
-### Passos
-
-1. **No host (Windows com VirtualBox)** — exporta o disco da VM:
-
-   ```powershell
-   VBoxManage clonemedium disk "C:\caminho\disco-da-vm.vdi" "C:\PDV.img" --format RAW
-   ```
-
-2. Comprime (opcional, ajuda na distribuição):
-
-   ```powershell
-   # No WSL ou Git Bash
-   gzip -9 PDV.img      # gera PDV.img.gz
-   ```
-
-3. **No PC alvo**, gravar a `.img` no pendrive ou SSD:
-   - Com Rufus: selecione `PDV.img`, marca "DD Image mode", grava.
-   - Ou `dd if=PDV.img of=/dev/sdX bs=4M status=progress` (Linux).
-
-4. Boot do PC alvo apontando para esse pendrive/SSD. Roda igual à VM.
-
-> Em alguns hardwares, depois do primeiro boot é preciso rodar
-> `sudo dpkg-reconfigure -plow unattended-upgrades` e atualizar a UUID do
-> `/etc/fstab`. Para PDVs em produção, prefira a Opção C.
-
----
-
-## Opção C — ISO autoinstall (Ubuntu Subiquity)  ★ recomendada para produção
-
-Resultado: pendrive bootável genérico. Plugou no PDV → escolhe boot → **10–15 min
-depois** o PDV está pronto, com tudo instalado, login automático, Chromium em
-modo kiosk apontando para o app. Funciona em qualquer hardware compatível com
-Ubuntu Server.
-
-### O que já está pronto no projeto
-
-```
-deploy/autoinstall/
-├── user-data        # Configuração do instalador subiquity
-└── meta-data        # Identificador (placeholder)
-deploy/install.sh    # Script de provisionamento (nginx, php, kiosk)
-deploy/nginx-pdv.conf
-```
-
-### Passos no host (Windows)
-
-#### 1. Baixar a ISO oficial do Ubuntu Server 22.04 ou 24.04 LTS
-
-https://ubuntu.com/download/server  → `ubuntu-22.04.5-live-server-amd64.iso`
-
-#### 2. (uma vez) Trocar a senha do usuário de manutenção
-
-Abra `deploy/autoinstall/user-data` (na VM, ou copie pro host), troque o hash
-em `identity.password`. Gere o hash dentro da VM ou no WSL:
-
-```bash
-mkpasswd -m sha-512 'sua-senha-forte'
-```
-
-#### 3. Mastering: gerar a ISO customizada
-
-**No Windows com WSL** (caminho mais simples — Ubuntu já configurado dentro do WSL):
-
-```bash
-sudo apt-get install -y xorriso 7zip-full
-
-# Extrai a ISO oficial em uma pasta
-mkdir iso-base && 7z x ubuntu-22.04.5-live-server-amd64.iso -oiso-base
-
-# Copia os arquivos de autoinstall para a raiz da ISO
-mkdir -p iso-base/nocloud
-cp /caminho/para/deploy/autoinstall/user-data iso-base/nocloud/
-cp /caminho/para/deploy/autoinstall/meta-data iso-base/nocloud/
-
-# Copia o projeto inteiro para dentro da ISO (em /cdrom/pdv após boot)
-rsync -a /caminho/para/projeto-pdv/ iso-base/pdv/ \
-    --exclude='.git' --exclude='database/pdv.db*' --exclude='logs/*.log'
-
-# Edita iso-base/boot/grub/grub.cfg adicionando "autoinstall ds=nocloud;s=/cdrom/nocloud/"
-#    nas linhas "linux ... ---" da entrada padrão de boot.
-sed -i 's|linux /casper/vmlinuz |linux /casper/vmlinuz autoinstall ds=nocloud;s=/cdrom/nocloud/ |' \
-    iso-base/boot/grub/grub.cfg
-
-# Reempacota a ISO bootável
-xorriso -as mkisofs -r \
-    -V "PDV-AUTOINSTALL" \
-    -J -joliet-long \
-    -b boot/grub/i386-pc/eltorito.img -no-emul-boot -boot-load-size 4 -boot-info-table \
-    -eltorito-alt-boot \
-    -e EFI/boot/bootx64.efi -no-emul-boot \
-    -isohybrid-gpt-basdat \
-    -o PDV-instalador.iso \
-    iso-base/
-```
-
-**Alternativa GUI (sem WSL):** [Cubic](https://launchpad.net/cubic) — abre a
-ISO oficial, deixa você adicionar arquivos e gerar uma nova ISO via wizard.
-
-#### 4. Gravar no pendrive
-
-[Rufus](https://rufus.ie):
-- ISO: `PDV-instalador.iso`
-- Partition scheme: GPT (UEFI) ou MBR (legado)
-- Modo: DD Image quando perguntar
-- Gravar
-
-#### 5. Bootar no PC alvo
-
-- F12 / DEL para entrar no menu de boot
-- Escolher o pendrive
-- O Subiquity vai aparecer brevemente confirmando o autoinstall
-- ~10 min depois: PC reinicia direto no PDV em modo kiosk, pronto pra uso
-
----
-
-## Pós-instalação
-
-- **PDV abre automaticamente** em http://localhost no Chromium kiosk
-- **Credenciais default:** admin / 4578 (operador admin), caixa1 / 1234 (operador comum)
-- **Senha admin (Ctrl+,):** padrão `admin` — Ctrl+Shift+A dentro do PDV para trocar
-- **Endpoints do ERP:** Ctrl+, dentro do PDV para configurar API_URL / TOKEN
-- **Manutenção (SSH/console):** logue como `manutencao` (senha que você gerou)
-- **Sair do kiosk:** Ctrl+Alt+F2 vai pro getty, login com manutencao
-
-### v6 — banco compartilhado entre PDVs
-
-Cada instalação já vem com MariaDB + driver `pdo_mysql` prontos. O papel
-default é `standalone` (banco SQLite local, idêntico à v5).
-
-Para montar um cenário com vários PDVs compartilhando o mesmo banco:
-
-1. **No PDV servidor** (geralmente o caixa principal ou um mini-PC dedicado):
-   - Ctrl+, → bloco "Banco compartilhado" → papel **Servidor**
-   - Confirme host=`127.0.0.1`, porta=`3306`, banco=`pdv`, usuário=`pdv`
-   - A senha já está gravada no `.env` durante a instalação — mostre-a com
-     `sudo grep PDV_SERVIDOR_SENHA /var/www/pdv/config/.env`
-2. **Em cada PDV cliente** (caixas secundários):
-   - Ctrl+, → bloco "Banco compartilhado" → papel **Cliente**
-   - Host = IP LAN do servidor (ex.: `192.168.0.50`), porta `3306`,
-     mesmas credenciais que aparecem no `.env` do servidor
-   - Botão "Testar banco" deve retornar `Conexão OK com … (MariaDB X.Y.Z, N ms)`
-3. **Comportamento durante outage**: se o cliente perde conexão com o
-   servidor, aparece um banner vermelho na topbar. Vendas continuam (vão pro
-   SQLite local). Operações que dependem do banco compartilhado bloqueiam
-   com mensagem explicando qual
-   PDV servidor não respondeu. Quando o servidor volta, o banner vira
-   amarelo "N vendas offline a sincronizar — clique" e o operador pode
-   drenar a fila.
-
-## Diferenças entre as opções (resumo)
-
-| Critério | A (OVA) | B (.img dd) | C (Autoinstall) |
+| Critério | OVA | .img (dd) | **ISO v7** |
 |---|---|---|---|
-| Tempo de gerar | 5 min | 30 min | 1-2 h (1ª vez) |
-| Funciona em hardware variado | ❌ (só VM) | ❌ | ✅ |
-| Tamanho do arquivo | 2-4 GB | 5-10 GB | 1.5-2 GB |
-| Reinstalável | ✅ | ⚠️ (clone exato) | ✅ |
-| Cliente final | Desenvolvedor | Idêntico ao seu | Qualquer |
-| Manutenção do template | Snapshot da VM | Refazer dd | Edita user-data |
+| Tempo de gerar | 5 min | 30 min | ~15 min |
+| Hardware variado | ❌ só VM | ❌ | ✅ |
+| Tamanho | 2–4 GB | 5–10 GB | ~2,5 GB |
+| Instalação no cliente | importar | gravar | **automática** |
+| Depende da internet da loja | não | não | **não** |

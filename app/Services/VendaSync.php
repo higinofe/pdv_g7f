@@ -4,6 +4,7 @@ namespace App\Services;
 use App\Helpers\Database;
 use App\Helpers\Env;
 use App\Helpers\Logger;
+use App\Helpers\PausaEnvio;
 use App\Models\Venda;
 
 /**
@@ -26,6 +27,20 @@ class VendaSync
      */
     public static function executar(): array
     {
+        // Envio pausado por erro de ambiente (config errada): não faz sentido
+        // tentar — todas as vendas falhariam pelo mesmo motivo.
+        $pausa = PausaEnvio::motivoVigente();
+        if ($pausa !== null) {
+            return [
+                'total'       => 0,
+                'ok'          => 0,
+                'falhas'      => 0,
+                'ultimo_erro' => $pausa,
+                'pausado'     => true,
+                'detalhes'    => [],
+            ];
+        }
+
         $pendentes = Venda::pendentes();
         $total = count($pendentes);
 
@@ -53,20 +68,37 @@ class VendaSync
             if (!$detalhe) continue;
 
             $payload = self::montarPayload($detalhe, $vendaId);
-            $resp = $erp->post($endpoint, $payload);
+            $resp = $erp->post($endpoint, $payload, ErpClient::queryOrigem($detalhe['pdv_nome'] ?? null, $detalhe['pdv_id'] ?? null));
 
             if ($resp['erro']) {
+                $classe = self::tratarFalha($vendaId, $resp);
+
+                // Duplicata: o ERP já tem essa venda. Para de reenviar. (Com o
+                // B1 acordado o ERP devolve 200 + pedido original, e cai no
+                // ramo de sucesso abaixo; este é o caminho defensivo.)
+                if ($classe === ErpClient::FALHA_DUPLICATA) {
+                    Venda::atualizarStatus($vendaId, 'finalizada');
+                    $ok++;
+                    $detalhes[] = ['venda_id' => $vendaId, 'sucesso' => true, 'duplicada' => true];
+                    continue;
+                }
+
                 $falhas++;
                 $ultimoErro = $resp['erro'];
                 $detalhes[] = [
                     'venda_id' => $vendaId,
                     'sucesso'  => false,
                     'erro'     => $resp['erro'],
+                    'classe'   => $classe,
                 ];
-                Logger::alerta('Sync: falha ao reenviar venda', [
-                    'venda_id' => $vendaId,
-                    'erro'     => $resp['erro'],
-                ]);
+
+                // Erro de ambiente atinge TODAS as vendas do mesmo jeito —
+                // insistir nas seguintes só produziria N erros idênticos contra
+                // a API. Interrompe o lote; a pausa já foi registrada.
+                if ($classe === ErpClient::FALHA_AMBIENTE) {
+                    $ultimoErro = PausaEnvio::motivoVigente() ?? $ultimoErro;
+                    break;
+                }
                 continue;
             }
 
@@ -112,12 +144,31 @@ class VendaSync
             return ['sucesso' => false, 'erro' => 'Venda não encontrada'];
         }
 
+        // Fila pausada: a venda já está gravada e o cron a envia quando o
+        // problema de configuração for resolvido. Não trava o caixa esperando
+        // uma chamada que vai falhar.
+        $pausa = PausaEnvio::motivoVigente();
+        if ($pausa !== null) {
+            return ['sucesso' => false, 'erro' => $pausa, 'pausado' => true];
+        }
+
         $endpoint = (string) Env::get('ENDPOINT_VENDAS', '/venda');
         $erp = new ErpClient();
-        $resp = $erp->post($endpoint, self::montarPayload($detalhe, $vendaId));
+        $resp = $erp->post(
+            $endpoint,
+            self::montarPayload($detalhe, $vendaId),
+            ErpClient::queryOrigem($detalhe['pdv_nome'] ?? null, $detalhe['pdv_id'] ?? null)
+        );
 
         if ($resp['erro']) {
-            return ['sucesso' => false, 'erro' => $resp['erro']];
+            $classe = self::tratarFalha($vendaId, $resp);
+
+            if ($classe === ErpClient::FALHA_DUPLICATA) {
+                Venda::atualizarStatus($vendaId, 'finalizada');
+                return ['sucesso' => true, 'duplicada' => true];
+            }
+
+            return ['sucesso' => false, 'erro' => $resp['erro'], 'classe' => $classe];
         }
 
         $body = $resp['body'] ?? [];
@@ -143,21 +194,42 @@ class VendaSync
      */
     private static function montarPayload(array $detalhe, int $vendaId): array
     {
+        // `codigo` vai SEMPRE (é NOT NULL em venda_itens) e `codigo_barras`
+        // quando conhecido, para o ERP conseguir resolver o produto por conta
+        // própria quando `product_id` vier null.
+        //
+        // Isso corrige um vazamento de estoque que a equipe do ERP identificou:
+        // com product_id null o ERP não dá baixa naquele item, e como as
+        // duplicatas passaram a ser ignoradas, a baixa nunca acontecia. Antes,
+        // um reenvio às vezes consertava por acidente (se uma carga de produtos
+        // tivesse resolvido o erp_id no intervalo).
+        $stmtProduto = Database::pdo()->prepare(
+            'SELECT erp_id, codigo_barras FROM produtos WHERE codigo = ? OR codigo_barras = ? LIMIT 1'
+        );
+
         $items = [];
         foreach ($detalhe['itens'] as $item) {
-            $erpId = $item['produto_erp_id'] ?? null;
+            $codigo = (string) ($item['produto_codigo'] ?? '');
+            $erpId  = $item['produto_erp_id'] ?? null;
+            $ean    = null;
 
-            // Se a venda foi gerada antes do erp_id existir no cache, tenta achar agora.
-            if (!$erpId && !empty($item['produto_codigo'])) {
-                $stmt = Database::pdo()->prepare(
-                    'SELECT erp_id FROM produtos WHERE codigo = ? OR codigo_barras = ? LIMIT 1'
-                );
-                $stmt->execute([$item['produto_codigo'], $item['produto_codigo']]);
-                $erpId = $stmt->fetchColumn() ?: null;
+            if ($codigo !== '') {
+                $stmtProduto->execute([$codigo, $codigo]);
+                $produto = $stmtProduto->fetch();
+                if ($produto) {
+                    $ean = ($produto['codigo_barras'] ?? '') !== '' ? (string) $produto['codigo_barras'] : null;
+                    // Venda gerada antes de o erp_id existir no cache local:
+                    // tenta resolver agora.
+                    if (!$erpId) {
+                        $erpId = $produto['erp_id'] ?: null;
+                    }
+                }
             }
 
             $items[] = [
                 'product_id'      => $erpId !== null ? (int) $erpId : null,
+                'codigo'          => $codigo,
+                'codigo_barras'   => $ean,
                 'descricao'       => (string) ($item['descricao'] ?? ''),
                 'quantidade'      => (float)  ($item['quantidade'] ?? 0),
                 'preco_unitario'  => (float)  ($item['preco_unitario'] ?? 0),
@@ -184,10 +256,28 @@ class VendaSync
             $detalhePag = ' [pagamentos: ' . implode(', ', $partes) . ']';
         }
 
-        // UUID guardado em observacoes para deduplicação caso o ERP receba a mesma venda.
-        $obs = '[uuid:' . self::uuidPorVenda($vendaId) . ']' . $detalhePag;
+        // O uuid vem da COLUNA, gravada na criação da venda. Antes era derivado
+        // do id na hora do envio, o que produzia uuids diferentes para a mesma
+        // venda depois da replicação pro banco central (o central atribui id
+        // novo) — justamente no caso em que o ERP precisava deduplicar.
+        //
+        // Fallback: vendas anteriores ao backfill recompõem pela fórmula antiga,
+        // que é a mesma que já foi enviada dentro de `observacoes`.
+        $uuid = (string) ($detalhe['uuid'] ?? '');
+        if ($uuid === '') {
+            $pdvVenda = (string) ($detalhe['pdv_id'] ?? '');
+            if ($pdvVenda === '') $pdvVenda = (string) Env::get('PDV_ID', '000');
+            $uuid = Venda::uuidLegado($pdvVenda, $vendaId);
+        }
+
+        // `observacoes` deixou de carregar o uuid: é campo de texto livre que
+        // aparece no pedido para o usuário final. Sobra só o detalhe de
+        // pagamento misto, que existe porque o contrato aceita uma única
+        // forma_pagamento por pedido.
+        $obs = ltrim($detalhePag);
 
         return [
+            'uuid'            => $uuid,
             'tipo'            => 'balcao',
             'forma_pagamento' => $formaErp,
             'person_id'       => null,
@@ -199,20 +289,55 @@ class VendaSync
         ];
     }
 
-    /** UUID v4 estável por venda local (determinístico via id+pdv para idempotência). */
-    private static function uuidPorVenda(int $vendaId): string
+    /**
+     * Trata uma resposta de erro do ERP conforme a classe da falha.
+     * Devolve a classe aplicada, para o caller montar o relatório.
+     */
+    private static function tratarFalha(int $vendaId, array $resp): string
     {
-        $pdv = (string) Env::get('PDV_ID', '000');
-        $bytes = hash('sha256', "pdv-{$pdv}-venda-{$vendaId}", true);
-        $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40); // versão 4
-        $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80); // variante
-        $hex = bin2hex(substr($bytes, 0, 16));
-        return sprintf('%s-%s-%s-%s-%s',
-            substr($hex, 0, 8),
-            substr($hex, 8, 4),
-            substr($hex, 12, 4),
-            substr($hex, 16, 4),
-            substr($hex, 20, 12)
-        );
+        $classe = ErpClient::classificarFalha($resp);
+        $erro   = (string) ($resp['erro'] ?? 'erro desconhecido');
+        $status = (int) ($resp['status'] ?? 0);
+
+        switch ($classe) {
+            case ErpClient::FALHA_AMBIENTE:
+                // Não marca a venda: o problema é a configuração, e a venda
+                // está íntegra. Pausa a fila inteira e alerta — ao corrigir a
+                // config, tudo retoma sozinho.
+                $motivo = sprintf(
+                    'Envio ao ERP pausado: %s (HTTP %d). A venda NÃO foi rejeitada — '
+                    . 'corrija a configuração (PDV_NOME cadastrado no ERP, token, URL) '
+                    . 'e o envio retoma automaticamente.',
+                    $erro,
+                    $status
+                );
+                PausaEnvio::pausar($resp['codigo_erro'] ?? ('http_' . $status), $motivo);
+                Logger::erro('Envio ao ERP pausado por erro de ambiente', [
+                    'venda_id' => $vendaId,
+                    'status'   => $status,
+                    'erro'     => $erro,
+                ]);
+                break;
+
+            case ErpClient::FALHA_PAYLOAD:
+                Venda::rejeitar($vendaId, sprintf('HTTP %d: %s', $status, $erro));
+                Logger::erro('Venda rejeitada pelo ERP', [
+                    'venda_id' => $vendaId,
+                    'status'   => $status,
+                    'erro'     => $erro,
+                ]);
+                break;
+
+            default: // FALHA_TEMPORARIA
+                Venda::registrarFalhaEnvio($vendaId, sprintf('HTTP %d: %s', $status, $erro));
+                Logger::alerta('Sync: falha temporária ao enviar venda', [
+                    'venda_id' => $vendaId,
+                    'status'   => $status,
+                    'erro'     => $erro,
+                ]);
+                break;
+        }
+
+        return $classe;
     }
 }

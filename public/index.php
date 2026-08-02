@@ -28,6 +28,9 @@ $bodyClass = $emSplash ? 'splash-screen' : 'app';
 // qualquer módulo é editado — evita servir api.js/ui.js/carrinho.js antigos
 // do cache enquanto app.js já foi rebuscado).
 $cssVer = @filemtime(__DIR__ . '/assets/css/app.css') ?: time();
+// Logo da topbar: versão própria, para trocar a arte não depender de mexer no
+// CSS só para furar o cache do kiosk.
+$logoVer = @filemtime(__DIR__ . '/assets/img/g7f_round_icon.png') ?: $cssVer;
 $jsVer  = max(
     @filemtime(__DIR__ . '/assets/js/app.js')      ?: 0,
     @filemtime(__DIR__ . '/assets/js/api.js')      ?: 0,
@@ -91,6 +94,13 @@ $jsVer  = max(
                     <button type="button" class="splash-help" id="btn-ajuda" title="Ajuda (Ctrl+H)">Ajuda <span class="kbd-inline">Ctrl+H</span></button>
                     <button type="button" class="splash-sistema" id="btn-sistema" title="Reiniciar / Desligar (Ctrl+Shift+P)">⏻ Sistema <span class="kbd-inline">Ctrl+Shift+P</span></button>
                 </span>
+                <!-- Assinatura em LINHA PRÓPRIA da faixa (flex-basis: 100% no
+                     CSS). Na primeira linha ela não caberia: em 1366px a faixa
+                     já fecha em ~1360px, e entrar ali empurrava a mensagem
+                     principal para duas linhas. Aqui, e não sobre a arte, porque
+                     a faixa é a única região com contraste garantido em todos os
+                     slides — os de caixa fechado e os institucionais. -->
+                <?php include __DIR__ . '/_partials/powered_by.php'; ?>
             </div>
         </main>
 
@@ -142,7 +152,8 @@ $jsVer  = max(
         <!-- ============== TOPBAR ============== -->
         <header class="topbar">
             <div class="tb-brand">
-                <span class="tb-logo">G7</span>
+                <img class="tb-logo" src="/assets/img/g7f_round_icon.png?v=<?= $logoVer ?>"
+                     alt="G7F" width="34" height="34" decoding="async">
                 <span class="tb-nome">G7F <span class="tb-nome-ac">PDV</span></span>
             </div>
             <span class="tb-divisor"></span>
@@ -155,6 +166,15 @@ $jsVer  = max(
                     title="Clique para abrir configurações do banco compartilhado">
                 <span class="db-banner-icone">⚠</span>
                 <span class="db-banner-texto">PDV servidor offline</span>
+            </button>
+            <!-- v7 — fila de envio ao ERP parada por erro de ambiente (token,
+                 URL, PDV_NOME fora do cadastro) ou vendas recusadas pelo ERP.
+                 Sem este banner, a fila para em silêncio: o operador vê só o
+                 contador de pendentes subindo. Pintado por pintarErp(). -->
+            <button type="button" class="db-banner" id="erp-banner" hidden
+                    title="Clique para ver o motivo e as vendas afetadas">
+                <span class="db-banner-icone">⚠</span>
+                <span class="db-banner-texto">Envio ao ERP pausado</span>
             </button>
             <button class="sync-status" id="sync-status" type="button"
                     title="Status da conexão com o ERP — clique para reenviar pendentes">
@@ -210,10 +230,16 @@ $jsVer  = max(
                     <button type="button" class="atalho-btn" data-menu="consulta">Consulta preço<span class="kbd-mono">F3</span></button>
                     <button type="button" class="atalho-btn danger" data-menu="cancelar-item">Cancelar item<span class="kbd-mono">F9</span></button>
                     <button type="button" class="atalho-btn" data-menu="desconto">Desconto<span class="kbd-mono">Ctrl+D</span></button>
+                    <button type="button" class="atalho-btn" data-menu="atualizar-precos">Atualizar preços<span class="kbd-mono">Ctrl+U</span></button>
                     <button type="button" class="atalho-btn" data-menu="calculadora">Calculadora<span class="kbd-mono">F12</span></button>
                 </div>
 
-                <div class="pdv-entrada-spacer"></div>
+                <!-- O vazio entre os atalhos e o rodapé é grande em 1366×768 e
+                     era só espaço morto. A assinatura mora nele, apagada, sem
+                     concorrer com nada da operação. -->
+                <div class="pdv-entrada-spacer">
+                    <?php include __DIR__ . '/_partials/powered_by.php'; ?>
+                </div>
                 <div class="pdv-entrada-rodape">
                     ECF: <strong>001</strong> · STATUS: <strong>LIVRE — CAIXA ABERTO</strong>
                 </div>
@@ -447,6 +473,7 @@ $jsVer  = max(
                     <button type="button" data-menu="pagamento">Pagamento<span>F4</span></button>
                     <button type="button" data-menu="consulta">Consulta de preço<span>F3</span></button>
                     <button type="button" data-menu="consultar-produto">Consultar produto<span>—</span></button>
+                    <button type="button" data-menu="atualizar-precos">Atualizar preços<span>Ctrl+U</span></button>
                     <button type="button" data-menu="cancelar-item">Cancelar item<span>F9</span></button>
                     <button type="button" data-menu="cancelar-cupom">Cancelar cupom<span>F10</span></button>
                     <button type="button" data-menu="sangria">Sangria<span>F7</span></button>
@@ -460,6 +487,7 @@ $jsVer  = max(
                     <button type="button" data-menu="atalhos">Atalhos de teclado<span>F1</span></button>
                 </div>
                 <div class="menu-grid menu-extra">
+                    <button type="button" data-menu="vendas-rejeitadas">Vendas rejeitadas<span>Ctrl+J</span></button>
                     <button type="button" data-menu="config">Configurações<span>Ctrl+,</span></button>
                     <button type="button" data-menu="reiniciar-caixa">Reiniciar caixa<span>Ctrl+R</span></button>
                     <button type="button" data-menu="sistema">Sistema (desligar)<span>Ctrl+⇧P</span></button>
@@ -685,6 +713,69 @@ $jsVer  = max(
                     </button>
                 </div>
                 <p class="hint">Atalho: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd></p>
+            </div>
+        </div>
+    </div>
+
+    <!-- v7 — vendas que o ERP recusou por conteúdo (422) e estado da fila.
+         Consome GET /api/vendas_rejeitadas.php. Rejeição é o único desfecho
+         terminal de envio; sem esta tela a venda ficaria presa sem ninguém
+         saber. Reenviar exige senha de administrador (o backend revalida). -->
+    <div class="modal" id="modal-rejeitadas" hidden>
+        <div class="modal-card glass rejeitadas">
+            <header>
+                <h2>Vendas não aceitas pelo ERP</h2>
+                <button class="btn-fechar" data-fechar aria-label="Fechar">×</button>
+            </header>
+            <div class="modal-body">
+                <!-- Aviso de fila pausada: erro de AMBIENTE não rejeita venda
+                     nenhuma, então a lista abaixo pode estar vazia e ainda
+                     assim nada estar sendo enviado. -->
+                <div class="rj-pausa" id="rj-pausa" hidden>
+                    <strong>Fila de envio pausada.</strong>
+                    <span id="rj-pausa-motivo"></span>
+                    <span class="rj-pausa-dica">Nenhuma venda foi rejeitada por isso. Corrija a
+                    configuração (<kbd>Ctrl</kbd>+<kbd>,</kbd>) e o envio retoma sozinho.</span>
+                </div>
+
+                <p class="rj-resumo" id="rj-resumo">Carregando…</p>
+
+                <div class="rj-tabela-wrap">
+                    <table class="rj-tabela">
+                        <thead>
+                            <tr>
+                                <th>Venda</th><th>PDV</th><th>Data</th>
+                                <th class="num">Valor</th><th class="num">Tent.</th>
+                                <th>Motivo da recusa</th><th></th>
+                            </tr>
+                        </thead>
+                        <tbody id="rj-lista"></tbody>
+                    </table>
+                </div>
+
+                <div class="rj-acoes">
+                    <button type="button" class="btn-secundario" id="rj-atualizar">Atualizar lista</button>
+                    <button type="button" class="btn-primario" id="rj-todas" disabled>Reenviar todas</button>
+                </div>
+                <p class="hint">Reenviar só resolve se a causa foi corrigida no ERP (cadastro do
+                produto, por exemplo). O valor e os itens da venda são preservados em qualquer caso.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bloqueio de venda com item sem preço de venda. Aberto ao tentar
+         finalizar (F9 / FINALIZAR PEDIDO) quando algum item está com preço
+         unitário zerado. -->
+    <div class="modal" id="modal-sem-preco" hidden>
+        <div class="modal-card glass sem-preco">
+            <header><h2>Produto sem preço de venda</h2><button class="btn-fechar" data-fechar>×</button></header>
+            <div class="modal-body">
+                <p class="sp-mensagem" id="sp-mensagem"></p>
+                <ul class="sp-lista" id="sp-lista"></ul>
+                <p class="hint">Cancele o item no cupom (<kbd>F9</kbd>) ou corrija o preço de venda no cadastro do produto e atualize os preços (<kbd>Ctrl</kbd>+<kbd>U</kbd>).</p>
+                <div class="sp-acoes">
+                    <button type="button" class="btn-primario grande" id="sp-ok">Entendi</button>
+                </div>
             </div>
         </div>
     </div>

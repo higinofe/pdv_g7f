@@ -56,6 +56,13 @@ CREATE TABLE IF NOT EXISTS produtos (
 CREATE TABLE IF NOT EXISTS sessoes_caixa (
     id                    INT AUTO_INCREMENT PRIMARY KEY,
     pdv_id                VARCHAR(64) NOT NULL,
+    -- Nome ERP do PDV da sessão (ver vendas.pdv_nome).
+    pdv_nome              VARCHAR(120) DEFAULT NULL,
+    -- Ponteiro para o id desta sessão no central. Só é usado no SQLite local
+    -- (espelho da sessão aberta / rastro da sessão replicada) — no central fica
+    -- sempre NULL. Coluna existe aqui para os dois schemas não divergirem.
+    -- Ver comentário longo em schema.sql.
+    sessao_central_id     INT DEFAULT NULL,
     operador_id           INT NOT NULL,
     operador_fechamento_id INT DEFAULT NULL,
     valor_abertura        DECIMAL(14,2) NOT NULL DEFAULT 0,
@@ -66,6 +73,10 @@ CREATE TABLE IF NOT EXISTS sessoes_caixa (
     aberto_em             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     fechado_em            DATETIME DEFAULT NULL,
     status                VARCHAR(20) NOT NULL DEFAULT 'aberta',
+    -- Chave de idempotência do fechamento no ERP: gerada na abertura da sessão e
+    -- imutável, inclusive na replicação (que atribui id novo). Ver o comentário
+    -- longo em schema.sql.
+    uuid                  VARCHAR(36) DEFAULT NULL,
     -- Snapshot JSON do fechamento (gerado por Caixa::snapshotFechamento)
     dados_fechamento      LONGTEXT DEFAULT NULL,
     enviado_erp_em        DATETIME DEFAULT NULL,
@@ -77,6 +88,9 @@ CREATE TABLE IF NOT EXISTS sessoes_caixa (
     pdv_id_aberta         VARCHAR(64) GENERATED ALWAYS AS
         (CASE WHEN status = 'aberta' THEN pdv_id ELSE NULL END) VIRTUAL,
     UNIQUE KEY uniq_sessao_aberta_por_pdv (pdv_id_aberta),
+    -- No MySQL o UNIQUE já ignora NULLs, então não precisa ser parcial como no
+    -- SQLite: sessões pré-migração convivem até o backfill.
+    UNIQUE KEY uniq_sessoes_uuid (uuid),
     INDEX idx_sessoes_status (pdv_id, status),
     FOREIGN KEY (operador_id)            REFERENCES operadores(id),
     FOREIGN KEY (operador_fechamento_id) REFERENCES operadores(id)
@@ -116,11 +130,31 @@ CREATE TABLE IF NOT EXISTS vendas (
     valor_recebido     DECIMAL(14,2) DEFAULT NULL,
     valor_troco        DECIMAL(14,2) DEFAULT NULL,
     status             VARCHAR(30) NOT NULL DEFAULT 'pendente',
+    -- Nome ERP do PDV que VENDEU (o ?pdv= da API). Diferente de pdv_id, que é a
+    -- identidade interna: as duas chaves são configuráveis separadamente.
+    pdv_nome           VARCHAR(120) DEFAULT NULL,
+    -- Destinos INDEPENDENTES, uma flag cada. Ver comentário longo em schema.sql.
+    --   enviado_erp     : a API do ERP já confirmou.
+    --   enviado_central : já existe no banco central (ou não precisa ir).
+    -- O OutboxSync drena tudo com enviado_central=0 SEMPRE, independente de
+    -- enviado_erp — o central é base de fechamento e auditoria, não espelho do ERP.
+    enviado_erp        TINYINT(1) NOT NULL DEFAULT 0,
+    enviado_central    TINYINT(1) NOT NULL DEFAULT 1,
+    -- Chave de idempotência do ERP: gerada na criação e imutável (ver schema.sql).
+    uuid               VARCHAR(36) DEFAULT NULL,
+    -- Diagnóstico de envio: teto de tentativas e último erro.
+    tentativas_envio   INT NOT NULL DEFAULT 0,
+    ultimo_erro        TEXT DEFAULT NULL,
     criado_em          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     atualizado_em      DATETIME DEFAULT NULL,
-    INDEX idx_vendas_status    (status),
-    INDEX idx_vendas_criado_em (criado_em),
-    INDEX idx_vendas_sessao    (sessao_id),
+    -- MySQL permite múltiplos NULL num UNIQUE, então este índice equivale ao
+    -- "UNIQUE ... WHERE uuid IS NOT NULL" do SQLite sem precisar de truque.
+    UNIQUE KEY uniq_vendas_uuid  (uuid),
+    INDEX idx_vendas_status      (status),
+    INDEX idx_vendas_criado_em   (criado_em),
+    INDEX idx_vendas_sessao      (sessao_id),
+    INDEX idx_vendas_env_erp     (enviado_erp),
+    INDEX idx_vendas_env_central (enviado_central),
     FOREIGN KEY (operador_id) REFERENCES operadores(id),
     FOREIGN KEY (sessao_id)   REFERENCES sessoes_caixa(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

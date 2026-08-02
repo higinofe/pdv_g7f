@@ -1,69 +1,105 @@
 # Deploy — PDV
 
-Ubuntu Server 22.04 + Nginx + PHP-FPM + SQLite + Chromium kiosk.
+Ubuntu Server 22.04/24.04 + Nginx + PHP-FPM + SQLite/MariaDB + kiosk gráfico.
 
-## Instalação automatizada
+## Instalação passo a passo
+
+**`../docs/INSTALACAO-INICIAL.md`** — do Ubuntu Server 24.04 recém-instalado até a máquina
+ligar e abrir o PDV em tela cheia. Parte 1: clone, PHP, nginx, bancos. Parte 2: o mapa do
+kiosk (autologin, X, openbox, navegador). É o que o `install.sh` faz, escrito comando por
+comando — use para executar à mão ou para consertar uma máquina fora do lugar.
+
+## Caminho recomendado: Ubuntu Server + agente
+
+Instale o Ubuntu Server 24.04 com rede funcionando, instale o Claude Code na máquina e
+entregue a ele **`../docs/INSTALACAO-CLAUDE.md`** — o runbook cobre clone, instalação,
+configuração do papel, kiosk e teste de aceitação, com um portão de verificação por fase.
 
 ```bash
-sudo bash /var/www/pdv/deploy/setup.sh
+sudo bash /var/www/pdv/deploy/install.sh              # o miolo da instalação
+sudo bash /var/www/pdv/deploy/verificar-instalacao.sh # portão: 0 falhas antes de entregar
 ```
 
-O script instala todas as dependências, configura Nginx, cria usuário
-`pdv` com auto-login no tty1 que abre o Chromium em modo kiosk
-apontando para `http://localhost`, e agenda o `sync/sync.php` no cron.
+Substituiu a ISO porque a instalação sem nenhuma pergunta transformava qualquer imprevisto
+de rede ou de pacote numa máquina morta e sem diagnóstico. Montagem de loja com vários
+caixas continua em **`../docs/INSTALACAO-REDE.md`**.
 
-## Instalação manual (resumo)
+## Caminho alternativo: ISO de instalação
 
-1. **Pacotes**
-   ```bash
-   sudo apt install nginx php-fpm php-sqlite3 php-curl php-mbstring \
-                    sqlite3 chromium-browser \
-                    xserver-xorg xinit openbox unclutter
-   ```
+Boot no pendrive → **nada a responder** → PDV pronto em ~15 min.
+Passo a passo, geração da imagem e diagnóstico: **`IMAGEM-BOOTAVEL.md`**.
 
-2. **Nginx** — copiar `deploy/nginx.conf` para
-   `/etc/nginx/sites-available/pdv`, ajustar a versão do socket PHP-FPM,
-   habilitar e recarregar.
+```bash
+sudo bash deploy/baixar-pacotes.sh    # repositório APT offline (máquina de build)
+sudo bash deploy/build-iso.sh v7      # gera deploy/PDV-instalador-v7.iso
+```
 
-3. **Permissões** — `www-data` precisa escrever em
-   `database/`, `logs/` e `config/.env`.
+## O instalador
 
-4. **Cron de sync**
-   ```cron
-   */2 * * * * php /var/www/pdv/sync/sync.php >> /var/www/pdv/logs/sync.log 2>&1
-   ```
+```bash
+sudo bash /var/www/pdv/deploy/install.sh
+```
 
-5. **Kiosk** — auto-login no tty1 → `startx` → `openbox` →
-   `chromium-browser --kiosk http://localhost`.
+Faz tudo: pacotes, nginx + PHP-FPM, MariaDB com privilégio mínimo, usuário
+`pdv` com autologin e kiosk, cron do `sync/sync.php` a cada 2 min, hostname
+único (`pdv-<mac>`).
+
+Variáveis aceitas:
+
+| | |
+|---|---|
+| `PDV_LAN='192.168.5.%'` | sobrescreve a faixa de rede detectada (GRANT/ufw) |
+| `PDV_MANTER_PACOTES=1` | não apaga o repositório offline após instalar |
+| `PDV_MANTER_HOSTNAME=1` | não renomeia a máquina |
+| `PDV_PPA_CHROMIUM=0` | não adiciona o PPA xtradeb (kiosk cai no snap ou no surf) |
+| `PDV_PERMITIR_SNAP=0` | nunca instala o Chromium por snap |
+
+> `setup.sh` é o instalador antigo, de antes do banco compartilhado. Mantido
+> só para máquinas legadas — em instalação nova use o `install.sh`.
+
+## Scripts
+
+| | |
+|---|---|
+| `install.sh` | Instalação/atualização completa da máquina |
+| `build-iso.sh` | Gera a ISO autoinstall (reaproveita a anterior como base) |
+| `baixar-pacotes.sh` | Baixa e indexa os `.deb` embutidos na ISO |
+| `autoinstall/user-data` | Receita do subiquity — sem seções interativas |
+| `pdv-setup.service` | Roda o `install.sh` no primeiro boot |
+| `procurar-central.sh` | Acha o PDV central na rede antes de configurar um terminal |
+| `permitir-terminal.sh` | Libera/revoga acesso de um terminal ao banco do central |
+| `verificar-instalacao.sh` | Conferência da máquina instalada, na loja. Só lê; sai `1` se houver falha |
+| `verificar-v7.sh` | Validação da release, no **desenvolvimento** — cria dados de teste e commita. Não rode na loja |
+| `config-cli.php` | Configuração por linha de comando (`sudo pdv-config`) |
+| `reset.sh` | Zera banco e logs antes de clonar uma imagem-modelo |
 
 ## Personalização por cliente
 
-Antes de clonar a imagem para um novo mini PC, ajustar:
+| Arquivo | O quê alterar |
+|---|---|
+| `config/.env` | `API_URL` (**tem que terminar em `/api/pdv`**), `API_TOKEN`, `PDV_ID`, `PDV_NOME` |
+| `public/bg.jpg` | Imagem de fundo do cliente (≥ 1920×1080) |
+| `autoinstall/user-data` | Hash da senha de manutenção (`mkpasswd -m sha-512`) |
 
-| Arquivo                       | O quê alterar                       |
-|-------------------------------|-------------------------------------|
-| `config/.env`                 | `API_URL`, `API_TOKEN`, `PDV_ID`, `PDV_NOME` |
-| `public/bg.jpg`               | Imagem de fundo do cliente (≥ 1920×1080) |
+O `.env` é a semente. O que a UI salva em Ctrl+, vai para a tabela
+`configuracoes` do SQLite local e **vence o `.env`** em runtime — mudar só o
+arquivo não muda o comportamento de uma máquina já configurada.
 
-A senha admin padrão (`admin/admin`) deve ser trocada no primeiro login
-real (a tabela `operadores` aceita atualização via SQL ou nova tela).
+O `.env` nunca vai dentro da ISO: o `build-iso.sh` o exclui para não distribuir
+o token do ambiente de build.
 
-## Clonezilla
-
-Após validar o PDV em uma máquina-modelo:
-
-1. Limpar logs: `sudo truncate -s 0 /var/www/pdv/logs/*.log`
-2. Limpar banco de testes: `rm /var/www/pdv/database/pdv.db` (será
-   recriado vazio com admin/admin no primeiro acesso).
-3. Clonar a partição com Clonezilla.
-4. Em cada máquina nova, ajustar `config/.env` e `bg.jpg` antes de
-   liberar para uso.
+Credenciais iniciais do app: `admin` / `4578` e `caixa1` / `1234`.
+Senha de administrador do modal de config: `admin` (troque com Ctrl+Shift+A).
 
 ## Troubleshooting rápido
 
-- **Tela em branco no kiosk** → verificar `journalctl -u getty@tty1`
-  e logs do `~pdv/.xsession-errors`.
-- **API do ERP retorna erro** → testar via tela de Configurações
-  (botão "Testar Conexão") ou checar `logs/app.log`.
-- **Vendas pendentes não somem** → conferir `logs/sync.log` (cron) e
-  rodar manualmente `php /var/www/pdv/sync/sync.php`.
+| Sintoma | Onde olhar |
+|---|---|
+| Que versão está nesta máquina? | `curl -s http://<ip>/api/db_estado.php` → campo `versao` (`app`, `schema`, `commit`) |
+| Instalação não terminou (console em vez do PDV) | `systemctl status pdv-setup`, `/var/log/pdv-setup.log` |
+| Tela em branco no kiosk | `curl -I http://localhost`, `systemctl status nginx php8.1-fpm` |
+| Kiosk não abre / X não sobe | `journalctl -u getty@tty1`, `~pdv/.xsession-errors` |
+| Resolução errada | bloco `ajustar_resolucao` em `~pdv/.config/openbox/autostart` |
+| API do ERP com erro | botão "Testar conexão" no Ctrl+, e `logs/app.log` |
+| Vendas pendentes não somem | `logs/sync.log` e `php /var/www/pdv/sync/sync.php` na mão |
+| Terminal não conecta no central | `php -r 'require "app/bootstrap.php"; echo App\Helpers\Database::ultimoErroConexao();'` |
