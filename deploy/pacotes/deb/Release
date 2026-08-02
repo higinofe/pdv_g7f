@@ -1,0 +1,23 @@
+Architectures: amd64
+Codename: jammy
+Components: main
+Date: Thu, 30 Jul 2026 08:47:05 +0000
+Label: PDV offline
+Origin: PDV
+Suite: stable
+MD5Sum:
+ ec4183618931cbfe995052dc3db02c16           479135 Packages
+ f489c1b3a94dcec5cb8bd2bf38442a8e           151020 Packages.gz
+ b235669a8ddb99d6cda8d714f8cea68d              137 Release
+SHA1:
+ 4a582d2552e9564e7603baa802324db327765935           479135 Packages
+ 28e986eb566c6475e828ccc38edb7b84952c8167           151020 Packages.gz
+ 34f878e98eb15d032fa2e738df62e88034b3e93d              137 Release
+SHA256:
+ bfc3ba1bde656e2c653f0708f3e43aeb128bfa2fb020be3e7be0ed29f46883cb           479135 Packages
+ a13a704908fd7c832f3194188db703bc083b392d8faf6c6983cc51cd170b4e7a           151020 Packages.gz
+ 7ccc8b48dd2d8dff4c279e53db984eae6ca5b5327d8fdb86079b25e04e0090df              137 Release
+SHA512:
+ e9053f62d9ff2dc65d2e40b99600b4dac3aeb90c2ede8974e5099aa8732bf390870da1c6f5fb07d0ea9f321e84badeeb2924998deb236c7abef8c9e7d9e8d849           479135 Packages
+ 17206b6df9387b2bfb291f7045ac51f98907e6719c61d4dee0cdc8a8841e9ea0ef57a733ef992bc81d899a3c405efc3da86482838e90ec5aeaed8b1c3ce3072d           151020 Packages.gz
+ 2c4ca06f880a7eb4e931b3adee7e3ce9c8a4e95d83827acd9e4392747364954a8635543f5f13ab4d58871c577d779f49ba0f1c70f0bfb80dcb8c238be4e25642              137 Release
